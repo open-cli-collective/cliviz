@@ -95,6 +95,11 @@ func TestSurfaceSkipsHelpItCouldNotRead(t *testing.T) {
 	for _, c := range [][2]surface.Command{{read, unread}, {unread, read}} {
 		base, head := side(nil), side(nil)
 		base.Commands, head.Commands = map[string]surface.Command{"x": c[0]}, map[string]surface.Command{"x": c[1]}
+		for _, commands := range []map[string]surface.Command{base.Commands, head.Commands} {
+			if !commands["x"].Unread {
+				commands["x sub"] = surface.Command{Path: "x sub", Usage: "tool x sub"}
+			}
+		}
 		r := &Report{Tool: "tool"}
 		if err := Surface(context.Background(), r, base, head); err != nil {
 			t.Fatal(err)
@@ -119,5 +124,14 @@ func TestRenamingAPlaceholderIsNoChange(t *testing.T) {
 	f := func(short, kind string) surface.Flag { return surface.Flag{Name: "--x", Short: short, Type: kind} }
 	if differs(f("", "string"), f("", "name")) || !differs(f("", "string"), f("", "int")) || !differs(f("", ""), f("", "name")) || !differs(f("-x", ""), f("", "")) {
 		t.Error("flag types are compared wrongly")
+	}
+}
+
+func TestPlainHidesWhatEveryBuildChanges(t *testing.T) {
+	r := &Report{Base: strings.Repeat("a1", 20), Head: strings.Repeat("b2", 20)}
+	before := r.Plain("v0.0.0-20261201101010-a1a1a1a1a1a1 a1a1a1a 2026-12-01T10:10:10Z v1.2.4-0.20261201101010-a1a1a1a1a1a1")
+	after := r.Plain("v0.0.0-20261215090909-b2b2b2b2b2b2 b2b2b2b 2026-12-15T09:09:09Z v1.2.4-0.20261215090909-b2b2b2b2b2b2")
+	if before != after {
+		t.Errorf("%q and %q differ", before, after)
 	}
 }

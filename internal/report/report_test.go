@@ -30,6 +30,7 @@ func TestHeadline(t *testing.T) {
 	hidden := report(compare.Works)
 	hidden.Hidden = []compare.Change{{Path: "a", Flag: "--old"}}
 	for want, r := range map[string]*compare.Report{
+		"No change to commands or flags; 1 newly documented command does not exist":              report(compare.Works, compare.NewlyRefused),
 		"1 hidden flag; every documented command is still accepted":                              hidden,
 		"1 of 2 documented commands stops working":                                               report(compare.Breaks, compare.Works, compare.New),
 		"1 new command, 1 new flag; every documented command is still accepted":                  added,
@@ -54,6 +55,20 @@ func TestWriteEscapesWhatTheToolPrints(t *testing.T) {
 	}
 	if strings.Contains(string(html), "<b>no</b>") || !strings.Contains(string(html), "To decide: break now?") || !strings.Contains(string(html), "tool send &#34;a b&#34;") {
 		t.Errorf("card: %s", html)
+	}
+}
+
+func TestWriteRemovesEarlierImages(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "card-light.png")
+	if err := os.WriteFile(old, []byte("earlier"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(dir, report(), Notes{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("an earlier run's image is still there")
 	}
 }
 

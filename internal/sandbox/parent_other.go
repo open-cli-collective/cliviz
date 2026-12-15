@@ -3,13 +3,20 @@
 package sandbox
 
 import (
-	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
-// parentEnvironment reads the environment of the process that started this one,
-// as any process of the same user can without isolation.
-func parentEnvironment() (string, error) {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", os.Getppid()))
-	return string(b), err
+// callerEnvironment reports whether this process can read marker in the
+// environment of any process. The one that started it is bubblewrap, so the
+// caller is further away.
+func callerEnvironment(marker string) bool {
+	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil && strings.Contains(string(b), marker) {
+			return true
+		}
+	}
+	return false
 }

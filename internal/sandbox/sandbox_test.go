@@ -3,11 +3,14 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -28,6 +31,9 @@ func newBox(t *testing.T) (*Box, string) {
 	}
 	work := t.TempDir()
 	b, err := New(context.Background(), work, self)
+	if err == nil {
+		t.Cleanup(b.Close)
+	}
 	if errors.Is(err, ErrUnavailable) && os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
 		t.Skip(err)
 	}
@@ -120,7 +126,7 @@ func TestProbeReportsWhatItCanReach(t *testing.T) {
 	if err == nil {
 		t.Fatal("took no isolation for isolation")
 	}
-	for _, want := range []string{"the network is reachable", "home directory is readable", "the caller's environment is readable"} {
+	for _, want := range []string{"the network is reachable", "home directory is readable", "the caller's environment is readable", "processes can be signaled"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("did not notice that %s: %v", want, err)
 		}
@@ -153,7 +159,7 @@ func TestRunHasNoTerminal(t *testing.T) {
 	}
 	_ = tty.Close()
 	var said strings.Builder
-	if Probe([]string{probeArg, "127.0.0.1:1", "/nonexistent", "HOME=/nonexistent"}, &said); !strings.Contains(said.String(), "terminal is reachable") {
+	if Probe([]string{probeArg, "127.0.0.1:1", "/nonexistent", "HOME=/nonexistent", "0x"}, &said); !strings.Contains(said.String(), "terminal is reachable") {
 		t.Errorf("the probe did not notice the terminal: %s", said.String())
 	}
 	b, _ := newBox(t)
@@ -185,15 +191,77 @@ func TestHomeIsNotCopiedThroughALink(t *testing.T) {
 	}
 }
 
+// A CLI reaches the keychain through system services, not by running security,
+// so this allows that program and looks at what the service rule does.
 func TestMacCannotReachTheKeychain(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
 	b, _ := newBox(t)
-	if err := exec.Command("/usr/bin/security", "list-keychains").Run(); err != nil {
-		t.Skip("no keychain to compare with")
+	home, err := b.Home("")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if r, _ := shell(t, b, "/usr/bin/security list-keychains", time.Minute); r.Exit == 0 {
-		t.Errorf("reached the keychain: %+v", r)
+	look := func(without ...string) string {
+		var rules []string
+		for _, rule := range strings.Split(b.profile(home), "\n") {
+			if !slices.ContainsFunc(without, func(w string) bool { return strings.HasPrefix(rule, w) }) {
+				rules = append(rules, rule)
+			}
+		}
+		cmd := exec.Command(b.wrapper, "-p", strings.Join(rules, "\n"), "/usr/bin/security", "find-generic-password", "-s", "cliviz-no-such-item")
+		cmd.Env = []string{"HOME=" + home}
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	if out := look("(deny process-exec"); !strings.Contains(out, "not valid") {
+		t.Errorf("the keychain service answered: %s", out)
+	}
+	if out := look("(deny process-exec", "(deny mach-lookup"); strings.Contains(out, "not valid") || !strings.Contains(out, "could not be found") {
+		t.Errorf("the lookup fails without the rule too, so this test shows nothing: %s", out)
+	}
+}
+
+func TestRunDropsControlCharacters(t *testing.T) {
+	b, _ := newBox(t)
+	if r, _ := shell(t, b, `printf 'a\033]52;c;x\007b\tc\n'`, time.Minute); r.Stdout != "a]52;c;xb\tc\n" {
+		t.Errorf("got %q", r.Stdout)
+	}
+}
+
+func TestRunCannotSignalOtherProcesses(t *testing.T) {
+	b, _ := newBox(t)
+	other := exec.Command("sleep", "60")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Process.Kill(); _ = other.Wait() }()
+	r, _ := shell(t, b, fmt.Sprintf("kill -TERM %d", other.Process.Pid), time.Minute)
+	if r.Exit == 0 || other.Process.Signal(syscall.Signal(0)) != nil {
+		t.Errorf("signaled a process outside the box: %+v", r)
+	}
+	if r, _ := shell(t, b, "sleep 60 & kill $! && echo stopped", time.Minute); r.Stdout != "stopped\n" {
+		t.Errorf("could not stop its own child: %+v", r)
+	}
+}
+
+// Sharing the process namespace puts the caller's processes in reach.
+func TestProbeRefusesASharedProcessNamespace(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	b, _ := newBox(t)
+	real := b.wrapper
+	b.wrapper = filepath.Join(b.work, "shared-pids")
+	script := "#!/bin/bash\nshift\nexec '" + real + "' --unshare-user --unshare-net --unshare-ipc --unshare-uts \"$@\"\n"
+	if err := os.WriteFile(b.wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.prove(context.Background(), self); err == nil || !strings.Contains(err.Error(), "can be signaled") {
+		t.Errorf("got %v", err)
 	}
 }

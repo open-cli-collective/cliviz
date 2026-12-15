@@ -14,9 +14,12 @@ func ownGroup(cmd *exec.Cmd) {
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 }
 
-// killGroup stops anything the command left running.
+// killGroup stops what the command left running in its group. See Box.Close for
+// what left the group.
 func killGroup(cmd *exec.Cmd) {
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 }
+
+func canSignal(pid int) bool { return syscall.Kill(pid, 0) == nil }

@@ -118,8 +118,11 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 	for _, path := range slices.Sorted(maps.Keys(base.Commands)) {
 		b := base.Commands[path]
 		h, ok := head.Commands[path]
+		if unread(head.Commands, path) {
+			continue
+		}
 		if b.Unread || h.Unread {
-			r.Notes = append(r.Notes, fmt.Sprintf("Could not read the help of %q, so its flags were not compared.", r.Tool+" "+path))
+			r.Notes = append(r.Notes, fmt.Sprintf("Could not read the help of %q, so it was not compared.", r.Tool+" "+path))
 			continue
 		}
 		if !ok {
@@ -179,11 +182,22 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(head.Commands)) {
-		if _, ok := base.Commands[path]; !ok && !head.Commands[path].Unread && !parent(head.Commands, path) {
+		if _, ok := base.Commands[path]; !ok && !head.Commands[path].Unread && !unread(base.Commands, path) && !parent(head.Commands, path) {
 			r.Added = append(r.Added, Change{Path: path, After: head.Commands[path].Usage})
 		}
 	}
 	return nil
+}
+
+// unread reports whether a command is below one whose help could not be read, so
+// that its absence says nothing.
+func unread(commands map[string]surface.Command, path string) bool {
+	for i, c := range path {
+		if c == ' ' && commands[path[:i]].Unread {
+			return true
+		}
+	}
+	return false
 }
 
 // parent reports whether a command only groups others, which speak for it.
@@ -354,6 +368,9 @@ func (r *Report) differ(a, b sandbox.Result) bool {
 	return a.Exit != b.Exit || r.Plain(a.Stdout) != r.Plain(b.Stdout) || r.Plain(a.Stderr) != r.Plain(b.Stderr)
 }
 
+// goVersion is the version Go gives a build of an untagged commit, after its commit is hidden.
+var goVersion = regexp.MustCompile(`v\d+\.\d+\.\d+-(?:[\w.]+\.)?\d{14}-<commit>`)
+
 var clock = regexp.MustCompile(`\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d)?(\.\d+)?(Z|[+-]\d\d:?\d\d)?`)
 
 // Plain hides what differs between any two builds: their commits and the time.
@@ -363,6 +380,7 @@ func (r *Report) Plain(s string) string {
 			s = strings.ReplaceAll(s, sha[:n], "<commit>")
 		}
 	}
+	s = goVersion.ReplaceAllString(s, "<commit>")
 	return clock.ReplaceAllString(s, "<time>")
 }
 

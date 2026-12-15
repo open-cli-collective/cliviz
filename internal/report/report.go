@@ -123,9 +123,13 @@ func Headline(r *compare.Report) string {
 		parts = []string{"no change to commands or flags"}
 	}
 	s := strings.Join(parts, ", ")
+	missing := r.Count(compare.NewlyRefused)
+	if missing > 0 {
+		s += fmt.Sprintf("; %s %s not exist", plural(missing, "newly documented command"), verb(missing, "does", "do"))
+	}
 	if n := r.Count(compare.Unfinished); n > 0 {
 		s += fmt.Sprintf("; %s no longer %s", plural(n, "documented command"), verb(n, "finishes", "finish"))
-	} else if before > 0 {
+	} else if before > 0 && missing == 0 {
 		s += "; every documented command is still accepted"
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
@@ -348,6 +352,12 @@ func Write(dir string, r *compare.Report, notes Notes) error {
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	// Images from an earlier run would show that run's card.
+	for _, name := range []string{"card-light.png", "card-dark.png"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	v := build(r, notes)
 	var html bytes.Buffer

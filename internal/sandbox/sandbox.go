@@ -11,9 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -104,7 +107,7 @@ func (b *Box) prove(ctx context.Context, self string) error {
 		return err
 	}
 	defer os.RemoveAll(home)
-	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), b.userHome, "HOME=" + os.Getenv("HOME")}, nil, 20*time.Second)
+	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), b.userHome, "HOME=" + os.Getenv("HOME"), strconv.Itoa(os.Getpid())}, nil, 20*time.Second)
 	if err != nil {
 		return err
 	}
@@ -116,7 +119,7 @@ func (b *Box) prove(ctx context.Context, self string) error {
 
 // Probe runs inside the box when args ask for it. It reports handled=false otherwise.
 func Probe(args []string, out io.Writer) (code int, handled bool) {
-	if len(args) != 4 || args[0] != probeArg {
+	if len(args) != 5 || args[0] != probeArg {
 		return 0, false
 	}
 	var open []string
@@ -131,8 +134,11 @@ func Probe(args []string, out io.Writer) (code int, handled bool) {
 		_ = tty.Close()
 		open = append(open, "the user's terminal is reachable")
 	}
-	if env, err := parentEnvironment(); err == nil && strings.Contains(env, args[3]) {
+	if callerEnvironment(args[3]) {
 		open = append(open, "the caller's environment is readable")
+	}
+	if pid, err := strconv.Atoi(args[4]); err == nil && canSignal(pid) {
+		open = append(open, "the user's processes can be signaled")
 	}
 	mark := filepath.Join(os.Getenv("HOME"), "probe")
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
@@ -144,6 +150,14 @@ func Probe(args []string, out io.Writer) (code int, handled bool) {
 	}
 	_, _ = fmt.Fprintln(out, "isolated")
 	return 0, true
+}
+
+// Close stops commands that detached themselves from their run. On Linux they
+// ended with it. On macOS this finds them by the path they were started from.
+func (b *Box) Close() {
+	if runtime.GOOS == "darwin" {
+		_ = exec.Command("/usr/bin/pkill", "-KILL", "-f", regexp.QuoteMeta(b.work)).Run()
+	}
 }
 
 // Home makes an empty home directory, or a copy of from when it is set.
@@ -185,7 +199,15 @@ func (b *Box) Run(ctx context.Context, bin, home string, args, env []string, tim
 	ownGroup(cmd)
 	err := cmd.Run()
 	killGroup(cmd)
-	tidy := func(s string) string { return strings.ReplaceAll(s, inside, "~") }
+	// What a command prints is shown to people later, so it may not drive their terminal.
+	tidy := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) && r != '\n' && r != '\t' {
+				return -1
+			}
+			return r
+		}, strings.ReplaceAll(s, inside, "~"))
+	}
 	r := Result{Exit: cmd.ProcessState.ExitCode(), Stdout: tidy(stdout.String()), Stderr: tidy(stderr.String())}
 	var exit *exec.ExitError
 	switch {
@@ -234,6 +256,8 @@ func (b *Box) profile(home string) string {
 		fmt.Sprintf("(allow file-read* (subpath %q))", b.work),
 		// Either of these alone still lets one process read another's environment.
 		"(deny process-info*)", "(allow process-info* (target self))", `(deny sysctl-read (sysctl-name-prefix "kern.procargs"))`,
+		// Signals reach a command's own children only.
+		"(deny signal)", "(allow signal (target same-sandbox))",
 		`(deny file-write*)`,
 		`(deny file-read* file-write* (literal "/dev/tty"))`,
 		fmt.Sprintf(`(allow file-write* (subpath %q) (literal "/dev/null") (literal "/dev/zero") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))`, home),

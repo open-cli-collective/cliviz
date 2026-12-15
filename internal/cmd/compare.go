@@ -114,6 +114,8 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	defer box.Close()
+
 	r := &compare.Report{Tool: o.tool, Title: o.title, Base: baseSHA, Head: headSHA,
 		Added: []compare.Change{}, Removed: []compare.Change{}, Changed: []compare.Change{}, Hidden: []compare.Change{}}
 	p := preparer{options: o, box: box, work: work, log: stderr}

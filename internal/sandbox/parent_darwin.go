@@ -2,13 +2,14 @@ package sandbox
 
 import (
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
-// parentEnvironment reads the arguments and environment of the process that
-// started this one, as any process of the same user can without isolation.
-func parentEnvironment() (string, error) {
+// callerEnvironment reports whether this process can read marker in the
+// environment of the process that started it, as it can without isolation.
+func callerEnvironment(marker string) bool {
 	b, err := unix.SysctlRaw("kern.procargs2", os.Getppid())
-	return string(b), err
+	return err == nil && strings.Contains(string(b), marker)
 }
