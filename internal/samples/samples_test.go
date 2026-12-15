@@ -50,3 +50,14 @@ func TestFromHelp(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestWords(t *testing.T) {
+	if got, err := Words(`config set name "my team"`); err != nil || !slices.Equal(got, []string{"config", "set", "name", "my team"}) {
+		t.Errorf("%q, %v", got, err)
+	}
+	for _, bad := range []string{"", `set "open`, "a | b", "set $(whoami)"} {
+		if _, err := Words(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

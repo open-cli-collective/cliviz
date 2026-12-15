@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -97,6 +98,11 @@ func (b *Box) prove(ctx context.Context, self string) error {
 	}
 	_ = c.Close()
 
+	// HOME can point somewhere other than the account's own home directory.
+	homes := []string{b.userHome}
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		homes = append(homes, u.HomeDir)
+	}
 	bin := filepath.Join(b.work, "probe")
 	if err := copyFile(self, bin, 0o700); err != nil {
 		return err
@@ -107,7 +113,7 @@ func (b *Box) prove(ctx context.Context, self string) error {
 		return err
 	}
 	defer os.RemoveAll(home)
-	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), b.userHome, "HOME=" + os.Getenv("HOME"), strconv.Itoa(os.Getpid())}, nil, 20*time.Second)
+	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), strings.Join(homes, string(os.PathListSeparator)), "HOME=" + os.Getenv("HOME"), strconv.Itoa(os.Getpid())}, nil, 20*time.Second)
 	if err != nil {
 		return err
 	}
@@ -127,8 +133,11 @@ func Probe(args []string, out io.Writer) (code int, handled bool) {
 		_ = c.Close()
 		open = append(open, "the network is reachable")
 	}
-	if _, err := os.ReadDir(args[2]); err == nil {
-		open = append(open, "the user's home directory is readable")
+	for _, home := range filepath.SplitList(args[2]) {
+		if _, err := os.ReadDir(home); err == nil {
+			open = append(open, "the user's home directory is readable")
+			break
+		}
 	}
 	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
 		_ = tty.Close()
@@ -245,23 +254,34 @@ func (b *Box) wrap(bin, home string, args []string) []string {
 	return append([]string{"-p", b.profile(home), bin}, args...)
 }
 
-// profile is the macOS rule set. Later rules win.
+// profile is the macOS rule set. Later rules win. Everything is denied unless a
+// rule here allows it, because a system service can do for a command what the
+// command may not do itself, and no list of those services is complete.
 func (b *Box) profile(home string) string {
+	q := func(kind string, paths ...string) string {
+		var out []string
+		for _, p := range paths {
+			out = append(out, fmt.Sprintf("(%s %q)", kind, p))
+		}
+		return strings.Join(out, " ")
+	}
 	return strings.Join([]string{
-		"(version 1)", "(allow default)",
-		"(deny network*)", "(deny appleevent-send)", "(deny lsopen)",
-		`(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd") (global-name "com.apple.pasteboard.1"))`,
-		`(deny process-exec (literal "/usr/bin/security") (literal "/usr/bin/open") (literal "/usr/bin/osascript") (literal "/bin/launchctl"))`,
-		fmt.Sprintf(`(deny file-read* (subpath %q) (subpath "/Library/Keychains") (subpath "/Volumes"))`, b.userHome),
-		fmt.Sprintf("(allow file-read* (subpath %q))", b.work),
-		// Either of these alone still lets one process read another's environment.
-		"(deny process-info*)", "(allow process-info* (target self))", `(deny sysctl-read (sysctl-name-prefix "kern.procargs"))`,
-		// Signals reach a command's own children only.
-		"(deny signal)", "(allow signal (target same-sandbox))",
-		`(deny file-write*)`,
-		`(deny file-read* file-write* (literal "/dev/tty"))`,
-		fmt.Sprintf(`(allow file-write* (subpath %q) (literal "/dev/null") (literal "/dev/zero") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))`, home),
-		fmt.Sprintf("(deny file-write-unlink (literal %q))", home),
+		"(version 1)", "(deny default)",
+		"(allow process-fork)",
+		"(allow signal (target same-sandbox))",
+		"(allow process-exec " + q("subpath", "/bin", "/usr/bin", b.work) + ")",
+		// Both denials are needed to keep one process from reading another's
+		// environment, and the default does not cover the first.
+		"(deny process-info*)", "(allow process-info* (target self))",
+		"(allow sysctl-read)", `(deny sysctl-read (sysctl-name-prefix "kern.procargs"))`,
+		// This one turns user ids into names.
+		`(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))`,
+		"(allow file-read-metadata)",
+		"(allow file-read* " + q("literal", "/") + " " + q("subpath", "/bin", "/sbin", "/usr", "/System", "/Library/Apple", "/private/etc",
+			"/private/var/db/dyld", "/private/var/db/timezone", "/dev", "/opt/homebrew/Cellar", "/opt/homebrew/lib", "/opt/homebrew/opt", b.work) + ")",
+		"(allow file-write* " + q("subpath", home, "/dev/fd") + " " + q("literal", "/dev/null", "/dev/zero") + ")",
+		"(deny file-write-unlink " + q("literal", home) + ")",
+		"(deny file-read* file-write* " + q("literal", "/dev/tty") + ")",
 	}, "\n")
 }
 

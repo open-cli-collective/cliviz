@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -192,7 +192,7 @@ func TestHomeIsNotCopiedThroughALink(t *testing.T) {
 }
 
 // A CLI reaches the keychain through system services, not by running security,
-// so this allows that program and looks at what the service rule does.
+// so this compares a lookup with and without access to those services.
 func TestMacCannotReachTheKeychain(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
@@ -202,23 +202,35 @@ func TestMacCannotReachTheKeychain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	look := func(without ...string) string {
-		var rules []string
-		for _, rule := range strings.Split(b.profile(home), "\n") {
-			if !slices.ContainsFunc(without, func(w string) bool { return strings.HasPrefix(rule, w) }) {
-				rules = append(rules, rule)
-			}
-		}
-		cmd := exec.Command(b.wrapper, "-p", strings.Join(rules, "\n"), "/usr/bin/security", "find-generic-password", "-s", "cliviz-no-such-item")
+	look := func(extra string) string {
+		cmd := exec.Command(b.wrapper, "-p", b.profile(home)+"\n"+extra, "/usr/bin/security", "find-generic-password", "-s", "cliviz-no-such-item")
 		cmd.Env = []string{"HOME=" + home}
 		out, _ := cmd.CombinedOutput()
 		return string(out)
 	}
-	if out := look("(deny process-exec"); !strings.Contains(out, "not valid") {
+	// Without the services, the search cannot even be set up.
+	const refused = "SecKeychainSearchCreateFromAttributes"
+	if out := look(""); !strings.Contains(out, refused) {
 		t.Errorf("the keychain service answered: %s", out)
 	}
-	if out := look("(deny process-exec", "(deny mach-lookup"); strings.Contains(out, "not valid") || !strings.Contains(out, "could not be found") {
-		t.Errorf("the lookup fails without the rule too, so this test shows nothing: %s", out)
+	if out := look("(allow mach-lookup)"); strings.Contains(out, refused) || !strings.Contains(out, "could not be found") {
+		t.Errorf("the lookup fails with the services too, so this test shows nothing: %s", out)
+	}
+}
+
+// The probe must cover the account's own home when HOME points elsewhere.
+func TestMacDeniesTheRealHomeWhateverHOMESays(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS only")
+	}
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	b, _ := newBox(t)
+	if r, _ := shell(t, b, "/bin/ls "+u.HomeDir, time.Minute); r.Exit == 0 {
+		t.Errorf("read %s", u.HomeDir)
 	}
 }
 

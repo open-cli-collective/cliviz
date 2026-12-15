@@ -25,6 +25,7 @@ func TestRefusedAndAbsent(t *testing.T) {
 		`Error: No such option: --all`:                          {true, true},
 		`Error: No such command 'x'.`:                           {true, true},
 		`error: unrecognized subcommand 'x'`:                    {true, true},
+		`flag provided but not defined: -all`:                   {true, true},
 		`Error: accepts 1 arg(s), received 0`:                   {true, false},
 		`Error: requires at least 2 arg(s), only received 0`:    {true, false},
 		`Error: required flag(s) "to" not set`:                  {true, false},
@@ -133,5 +134,38 @@ func TestPlainHidesWhatEveryBuildChanges(t *testing.T) {
 	after := r.Plain("v0.0.0-20261215090909-b2b2b2b2b2b2 b2b2b2b 2026-12-15T09:09:09Z v1.2.4-0.20261215090909-b2b2b2b2b2b2")
 	if before != after {
 		t.Errorf("%q and %q differ", before, after)
+	}
+}
+
+func TestANewCommandWithUnreadHelpIsNoted(t *testing.T) {
+	base, head := side(nil), side(nil)
+	head.Commands = map[string]surface.Command{"new": {Path: "new", Unread: true}}
+	r := &Report{Tool: "tool"}
+	if err := Surface(context.Background(), r, base, head); err != nil || len(r.Added) != 0 || len(r.Notes) != 1 || !r.Partial {
+		t.Errorf("%v, %+v", err, r)
+	}
+}
+
+func TestKnowsReadsTheSameWordingAsAbsent(t *testing.T) {
+	for message, want := range map[string]bool{"flag provided but not defined: -old": false, "Error: unknown flag: --old": false, "Error: unknown flag: --other": true, "": true} {
+		got, _, err := knows(context.Background(), side(map[string]sandbox.Result{"x --old=1 --help": failed(message)}), "x", "--old")
+		if err != nil || got != want {
+			t.Errorf("%q: %v, %v", message, got, err)
+		}
+	}
+}
+
+func TestFailureAndHelp(t *testing.T) {
+	hung := sandbox.Result{Exit: -1, TimedOut: true, Stdout: "partial"}
+	if Failure(sandbox.Result{}) != "" || Failure(hung) != "did not finish" || Failure(failed("Error: no")) != "no" {
+		t.Error("setup results are read wrongly")
+	}
+	printed := sandbox.Result{Exit: 1, Stdout: "Usage:"}
+	_, root := Help(printed, true)
+	_, below := Help(printed, false)
+	_, late := Help(hung, false)
+	_, empty := Help(sandbox.Result{Stdout: " "}, false)
+	if root || !below || late || empty {
+		t.Error("help is read wrongly")
 	}
 }

@@ -139,7 +139,7 @@ func TestCompare(t *testing.T) {
 }
 
 func TestUsageErrors(t *testing.T) {
-	for _, args := range [][]string{{"compare"}, {"compare", "--tool", "a/b"}, {"compare", "--tool", "t", "x"}, {"compare", "--nope"}, {"compare", "--tool", "t", "--env", "x"}} {
+	for _, args := range [][]string{{"compare"}, {"compare", "--tool", "a/b"}, {"compare", "--tool", "t", "x"}, {"compare", "--nope"}, {"compare", "--tool", "t", "--env", "x"}, {"compare", "--tool", "t", "--setup", `"open`}} {
 		if code := Execute(args, &bytes.Buffer{}, &bytes.Buffer{}); code != 2 {
 			t.Errorf("%q: exit %d, want 2", args, code)
 		}
@@ -154,6 +154,36 @@ func TestFailedBuildIsAFailure(t *testing.T) {
 		code := Execute([]string{"compare", "--tool", "tool", "--repo", dir, "--base", "HEAD~1", "--build", build, "--out", t.TempDir(), "--no-png"}, &bytes.Buffer{}, &stderr)
 		if code != 1 || !strings.Contains(stderr.String(), want) {
 			t.Errorf("%q: exit %d: %s", build, code, stderr.String())
+		}
+	}
+}
+
+func TestEveryOption(t *testing.T) {
+	needSandbox(t)
+	dir, out, extra := fixture(t), t.TempDir(), t.TempDir()
+	write(t, extra, "more.md", "`tool greet Ada`\n")
+	notes := filepath.Join(extra, "notes.json")
+	write(t, extra, "notes.json", `{"headline":"Read me first","decisions":[{"title":"now?","body":"It breaks scripts."}]}`)
+	args := []string{"compare", "--tool", "tool", "--repo", dir, "--base", "HEAD~1", "--out", out, "--no-png",
+		"--build", `go build -o "$CLIVIZ_OUT" ./cmd/tool`, "--setup", `greet "two words"`, "--docs", "*.md", "--extra-docs", extra, "--notes", notes}
+	var stderr bytes.Buffer
+	if code := Execute(args, &bytes.Buffer{}, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	card, err := os.ReadFile(filepath.Join(out, "report.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "diff.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(card), "Read me first") || !strings.Contains(string(card), "To decide: now?") || !strings.Contains(string(data), "Ada") {
+		t.Errorf("the options did not reach the card: %s", card)
+	}
+	for spec, want := range map[string]int{"nowhere": 2, "[": 1} {
+		if code := Execute([]string{"compare", "--tool", "tool", "--repo", dir, "--base", "HEAD~1", "--out", out, "--no-png", "--docs", spec}, &bytes.Buffer{}, &bytes.Buffer{}); code != want {
+			t.Errorf("--docs %s: exit %d, want %d", spec, code, want)
 		}
 	}
 }

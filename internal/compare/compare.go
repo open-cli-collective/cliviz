@@ -36,6 +36,8 @@ type Report struct {
 	Hidden []Change `json:"hidden"`
 	Tries  []Try    `json:"tries"`
 	Notes  []string `json:"notes,omitempty"`
+	// Partial is set when some help could not be read, so a difference may be missing.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // Change is one command or flag. Flag is empty when the whole command changed.
@@ -76,7 +78,7 @@ type Try struct {
 var refusal = regexp.MustCompile(`(?i)required flag|missing required|accepts (at most |between )?\d+ .*arg|requires (at least|exactly|at most) \d+|flag needs an argument|invalid argument|has been removed`)
 
 // absent matches the refusals that mean a command or flag does not exist.
-var absent = regexp.MustCompile(`(?i)(unknown|unrecognized|no such) (sub)?(command|shorthand flag|flag|option|argument)s?\b|unexpected argument`)
+var absent = regexp.MustCompile(`(?i)(unknown|unrecognized|no such) (sub)?(command|shorthand flag|flag|option|argument)s?\b|unexpected argument|flag provided but not defined`)
 
 // Refused reports whether the CLI rejected the command line itself, as opposed
 // to accepting it and then failing for want of a network or an account.
@@ -87,8 +89,29 @@ func Refused(r sandbox.Result) bool {
 	return r.Exit == 2 || absent.MatchString(r.Stderr) || absent.MatchString(r.Stdout) || refusal.MatchString(r.Stderr) || refusal.MatchString(r.Stdout)
 }
 
+// Failure is why a setup step did not work, or "".
+func Failure(r sandbox.Result) string {
+	if r.Exit == 0 && !r.TimedOut {
+		return ""
+	}
+	return Reason(r)
+}
+
+// Help is the text a command printed for --help. The second result is false when
+// there is nothing to read. Some CLIs exit with a failure after printing help,
+// which is accepted below the root.
+func Help(r sandbox.Result, root bool) (string, bool) {
+	if r.TimedOut || strings.TrimSpace(r.Stdout) == "" || root && r.Exit != 0 {
+		return "", false
+	}
+	return r.Stdout, true
+}
+
 // Reason is the line that says why a run failed.
 func Reason(r sandbox.Result) string {
+	if r.TimedOut {
+		return "did not finish"
+	}
 	text := r.Stderr
 	if strings.TrimSpace(text) == "" {
 		text = r.Stdout
@@ -122,6 +145,7 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 			continue
 		}
 		if b.Unread || h.Unread {
+			r.Partial = true
 			r.Notes = append(r.Notes, fmt.Sprintf("Could not read the help of %q, so it was not compared.", r.Tool+" "+path))
 			continue
 		}
@@ -182,9 +206,15 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(head.Commands)) {
-		if _, ok := base.Commands[path]; !ok && !head.Commands[path].Unread && !unread(base.Commands, path) && !parent(head.Commands, path) {
-			r.Added = append(r.Added, Change{Path: path, After: head.Commands[path].Usage})
+		if _, ok := base.Commands[path]; ok || unread(base.Commands, path) || parent(head.Commands, path) {
+			continue
 		}
+		if head.Commands[path].Unread {
+			r.Partial = true
+			r.Notes = append(r.Notes, fmt.Sprintf("%q is listed with this change, but its help could not be read.", r.Tool+" "+path))
+			continue
+		}
+		r.Added = append(r.Added, Change{Path: path, After: head.Commands[path].Usage})
 	}
 	return nil
 }
@@ -217,8 +247,12 @@ func knows(ctx context.Context, s Side, path, flag string) (known, finished bool
 	if err != nil || res.TimedOut {
 		return false, false, err
 	}
-	unknown := regexp.MustCompile(`(?i)(unknown|unrecognized|unexpected|no such|not defined)[^\n]*` + regexp.QuoteMeta(strings.TrimLeft(flag, "-")))
-	return !unknown.MatchString(res.Stderr + res.Stdout), true, nil
+	for _, line := range strings.Split(res.Stderr+"\n"+res.Stdout, "\n") {
+		if absent.MatchString(line) && strings.Contains(line, strings.TrimLeft(flag, "-")) {
+			return false, true, nil
+		}
+	}
+	return true, true, nil
 }
 
 // valueTypes are the value names pflag prints by itself. Any other name is a

@@ -17,6 +17,7 @@
 ## Rules
 
 - Nothing from a compared commit runs outside `sandbox.Box.Run`, except its build.
+- The macOS profile denies by default. Allow something new only when a CLI cannot run without it, and say why in a comment.
 - `sandbox.New` fails when it cannot prove isolation. Do not add a way to continue without it.
 - A command is refused only when the tool rejects the command line: exit code 2, or a message that `absent` or `refusal` in `internal/compare` matches. `absent` holds the messages that mean a command or flag does not exist. Add a parser's wording to one of them and to `TestRefusedAndAbsent`.
 - A claim on the card comes from a run. Where a run cannot tell, such as a placeholder the tool rejects, the card says nothing.

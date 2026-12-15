@@ -27,7 +27,7 @@ import (
 type options struct {
 	repo, base, head, tool, build, out, notes, title string
 	setup, vars, docs, extra                         []string
-	noPNG                                            bool
+	noPNG, docsGiven                                 bool
 	timeout                                          time.Duration
 }
 
@@ -58,6 +58,7 @@ and an empty home directory; cliviz checks that first and stops when it cannot.`
 			if o.tool == "" || strings.ContainsAny(o.tool, `/\ `) {
 				return usageError{errors.New("--tool is required: the CLI's binary name")}
 			}
+			o.docsGiven = c.Flags().Changed("docs")
 			return run(c.Context(), o, c.OutOrStdout(), c.ErrOrStderr())
 		},
 	}
@@ -89,6 +90,14 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 			return usageError{fmt.Errorf("--env %q is not NAME=VALUE", v)}
 		}
 	}
+	var steps [][]string
+	for _, setup := range o.setup {
+		words, err := samples.Words(setup)
+		if err != nil {
+			return usageError{fmt.Errorf("--setup %q: %w", setup, err)}
+		}
+		steps = append(steps, words)
+	}
 	outside, err := repo.Outside(o.extra)
 	if err != nil {
 		return fmt.Errorf("read --extra-docs: %w", err)
@@ -118,7 +127,7 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 
 	r := &compare.Report{Tool: o.tool, Title: o.title, Base: baseSHA, Head: headSHA,
 		Added: []compare.Change{}, Removed: []compare.Change{}, Changed: []compare.Change{}, Hidden: []compare.Change{}}
-	p := preparer{options: o, box: box, work: work, log: stderr}
+	p := preparer{options: o, steps: steps, found: map[string]bool{}, box: box, work: work, log: stderr}
 	base, baseSetup, err := p.side(ctx, "base", baseSHA)
 	if err != nil {
 		return fmt.Errorf("base %.10s: %w", baseSHA, err)
@@ -129,6 +138,13 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 	}
 	for _, d := range outside {
 		base.Samples = append(base.Samples, samples.FromMarkdown(o.tool, d.Text, d.Path)...)
+	}
+	if o.docsGiven {
+		for _, spec := range o.docs {
+			if !p.found[spec] {
+				return usageError{fmt.Errorf("--docs %q matches no Markdown file on either side", spec)}
+			}
+		}
 	}
 	if err := r.Setup(o.setup, baseSetup, headSetup); err != nil {
 		return err
@@ -154,9 +170,11 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 
 type preparer struct {
 	options
-	box  *sandbox.Box
-	work string
-	log  io.Writer
+	steps [][]string // the words of each setup step
+	box   *sandbox.Box
+	found map[string]bool // the --docs values that matched a file
+	work  string
+	log   io.Writer
 }
 
 // side builds one commit, runs the setup steps and reads its commands.
@@ -171,16 +189,12 @@ func (p preparer) side(ctx context.Context, name, sha string) (s compare.Side, f
 	if err != nil {
 		return s, nil, err
 	}
-	for _, setup := range p.setup {
-		res, err := p.box.Run(ctx, bin, ready, strings.Fields(setup), p.vars, p.timeout)
+	for i := range p.setup {
+		res, err := p.box.Run(ctx, bin, ready, p.steps[i], p.vars, p.timeout)
 		if err != nil {
 			return s, nil, err
 		}
-		reason := ""
-		if res.Exit != 0 || res.TimedOut {
-			reason = compare.Reason(res)
-		}
-		failed = append(failed, reason)
+		failed = append(failed, compare.Failure(res))
 	}
 	s.Run = func(ctx context.Context, args []string) (sandbox.Result, error) {
 		home, err := p.box.Home(ready)
@@ -195,10 +209,11 @@ func (p preparer) side(ctx context.Context, name, sha string) (s compare.Side, f
 		if err != nil {
 			return "", err
 		}
-		if empty := strings.TrimSpace(res.Stdout) == ""; res.TimedOut || empty || len(path) == 0 && res.Exit != 0 {
+		text, ok := compare.Help(res, len(path) == 0)
+		if !ok {
 			return "", fmt.Errorf("%w: %s --help exited %d: %s", surface.ErrUnread, strings.TrimSpace(p.tool+" "+strings.Join(path, " ")), res.Exit, compare.Reason(res))
 		}
-		return res.Stdout, nil
+		return text, nil
 	})
 	if err != nil {
 		return s, nil, err
@@ -211,6 +226,7 @@ func (p preparer) side(ctx context.Context, name, sha string) (s compare.Side, f
 		return s, nil, err
 	}
 	for _, d := range docs {
+		p.found[d.Spec] = true
 		s.Samples = append(s.Samples, samples.FromMarkdown(p.tool, d.Text, d.Path)...)
 	}
 	return s, failed, nil

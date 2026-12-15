@@ -121,6 +121,9 @@ func Headline(r *compare.Report) string {
 	}
 	if len(parts) == 0 {
 		parts = []string{"no change to commands or flags"}
+		if r.Partial {
+			parts = []string{"some commands could not be compared"}
+		}
 	}
 	s := strings.Join(parts, ", ")
 	missing := r.Count(compare.NewlyRefused)

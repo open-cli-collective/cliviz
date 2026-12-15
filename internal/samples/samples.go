@@ -2,6 +2,7 @@
 package samples
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 )
@@ -100,6 +101,15 @@ func usable(words []string) ([]string, bool) {
 		return nil, false
 	}
 	return args, true
+}
+
+// Words splits one command line into words, as a shell would.
+func Words(line string) ([]string, error) {
+	cmds := split(line)
+	if len(cmds) != 1 {
+		return nil, errors.New("not one plain command: check the quotes, and leave out pipes and substitutions")
+	}
+	return cmds[0], nil
 }
 
 // split breaks a shell line into the words of each command on it. A line that

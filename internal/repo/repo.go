@@ -52,7 +52,8 @@ func Checkout(ctx context.Context, dir, sha, path string) (func(), error) {
 }
 
 // File is one text file of a commit.
-type File struct{ Path, Text string }
+// Spec is the --docs value that selected it.
+type File struct{ Path, Text, Spec string }
 
 // Docs returns the Markdown files of a commit that matches selects. Paths are from the
 // repository's root, even when dir is below it.
@@ -63,14 +64,21 @@ func Docs(ctx context.Context, dir, sha string, specs []string) ([]File, error) 
 	}
 	var out []File
 	for _, name := range strings.Split(names, "\x00") {
-		if !isMarkdown(name) || !matches(name, specs) {
+		if !isMarkdown(name) {
+			continue
+		}
+		spec, err := match(name, specs)
+		if err != nil {
+			return nil, err
+		}
+		if spec == "" {
 			continue
 		}
 		text, err := Git(ctx, dir, "show", sha+":"+name)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, File{name, text})
+		out = append(out, File{name, text, spec})
 	}
 	return out, nil
 }
@@ -87,7 +95,7 @@ func Outside(paths []string) ([]File, error) {
 			if err != nil {
 				return err
 			}
-			out = append(out, File{path, string(text)})
+			out = append(out, File{Path: path, Text: string(text)})
 			return nil
 		})
 		if err != nil {
@@ -99,21 +107,23 @@ func Outside(paths []string) ([]File, error) {
 
 func isMarkdown(path string) bool { return strings.EqualFold(filepath.Ext(path), ".md") }
 
-// matches reports whether name is one of specs, is below one, or matches one as
-// a glob. A glob without a slash is tried against the file's base name.
-func matches(name string, specs []string) bool {
+// match returns the first spec that is name, is a directory above it, or matches
+// it as a glob, and "" when none does. A glob without a slash is tried against
+// the file's base name.
+func match(name string, specs []string) (string, error) {
 	for _, spec := range specs {
-		spec = strings.TrimSuffix(spec, "/")
-		if name == spec || strings.HasPrefix(name, spec+"/") {
-			return true
-		}
+		dir := strings.TrimSuffix(spec, "/")
 		target := name
-		if !strings.Contains(spec, "/") {
+		if !strings.Contains(dir, "/") {
 			target = filepath.Base(name)
 		}
-		if ok, _ := filepath.Match(spec, target); ok {
-			return true
+		ok, err := filepath.Match(dir, target)
+		if err != nil {
+			return "", fmt.Errorf("%q: %w", spec, err)
+		}
+		if ok || name == dir || strings.HasPrefix(name, dir+"/") {
+			return spec, nil
 		}
 	}
-	return false
+	return "", nil
 }
