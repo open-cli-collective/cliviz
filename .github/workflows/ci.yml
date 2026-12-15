@@ -21,7 +21,9 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: open-cli-collective/.github/actions/go-build@v1
         with:
           go-version-file: go.mod
@@ -43,9 +45,11 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
-      CLIVIZ_REQUIRE_SANDBOX: "1"
+      CLIVIZ_REQUIRE_TOOLS: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up bubblewrap
         if: runner.os == 'Linux'
         # Ubuntu's AppArmor policy stops bubblewrap from making user namespaces.
@@ -65,13 +69,32 @@ jobs:
       - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: echo "::error::a test-platform leg failed or was cancelled" && exit 1
 
-  lint:
+  # Some files build only on one system, so lint as each of them.
+  lint-platform:
+    name: lint (${{ matrix.goos }})
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [darwin, linux, windows]
     runs-on: ubuntu-latest
+    env:
+      GOOS: ${{ matrix.goos }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: open-cli-collective/.github/actions/go-lint@v1
         with:
           go-version-file: go.mod
+      - run: go mod tidy -diff
+
+  lint:
+    needs: [lint-platform]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: echo "::error::a lint-platform leg failed or was cancelled" && exit 1
 
   pr-title:
     if: github.event_name == 'pull_request'

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,7 +70,7 @@ and an empty home directory; cliviz checks that first and stops when it cannot.`
 	f.StringVar(&o.build, "build", "", "shell command that writes the binary to $CLIVIZ_OUT (default: go build ./cmd/<tool>)")
 	f.StringArrayVar(&o.setup, "setup", nil, "arguments to run the CLI with once before the commands, such as 'profiles add default' (repeatable)")
 	f.StringArrayVar(&o.vars, "env", nil, "NAME=VALUE to set when the CLI runs (repeatable)")
-	f.StringArrayVar(&o.docs, "docs", []string{"README.md", "docs", "skills"}, "Markdown file, directory or glob in the repository to read commands from (repeatable)")
+	f.StringArrayVar(&o.docs, "docs", []string{"README.md", "docs", "skills"}, "Markdown file, directory or glob in the repository to read commands from, instead of the default (repeatable)")
 	f.StringArrayVar(&o.extra, "extra-docs", nil, "Markdown file or directory outside the repository to read commands from (repeatable)")
 	f.StringVar(&o.out, "out", "cliviz-out", "directory for the card and its data")
 	f.StringVar(&o.title, "title", "", "line above the headline, such as the pull request's name")
@@ -132,20 +133,8 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 		return fmt.Errorf("head %.10s: %w", headSHA, err)
 	}
 	base.Samples = append(base.Samples, extra...)
-	var onlyHead []string
-	for i, setup := range o.setup {
-		step := o.tool + " " + setup
-		switch before, after := baseSetup[i], headSetup[i]; {
-		case before != "" && after != "":
-			return fmt.Errorf("--setup %q failed on both builds: %s", setup, after)
-		case before != "":
-			onlyHead = append(onlyHead, step)
-		case after != "":
-			r.Notes = append(r.Notes, fmt.Sprintf("The setup command %q does not work with this change: %s", step, after))
-		}
-	}
-	if len(onlyHead) > 0 {
-		r.Notes = append(r.Notes, "Run first, and only possible with this change: "+strings.Join(onlyHead, "; ")+".")
+	if err := r.Setup(o.setup, baseSetup, headSetup); err != nil {
+		return err
 	}
 	if err := compare.Surface(ctx, r, base, head); err != nil {
 		return err
@@ -217,8 +206,8 @@ func (p preparer) side(ctx context.Context, name, sha string) (s compare.Side, f
 	if err != nil {
 		return s, nil, err
 	}
-	for path, c := range s.Commands {
-		s.Samples = append(s.Samples, samples.FromHelp(p.tool, c.Help, strings.TrimSpace(p.tool+" "+path)+" --help")...)
+	for _, path := range slices.Sorted(maps.Keys(s.Commands)) {
+		s.Samples = append(s.Samples, samples.FromHelp(p.tool, s.Commands[path].Help, strings.TrimSpace(p.tool+" "+path)+" --help")...)
 	}
 	docs, err := repo.Docs(ctx, p.repo, sha, p.docs)
 	if err != nil {

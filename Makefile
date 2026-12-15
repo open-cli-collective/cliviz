@@ -35,7 +35,7 @@ check:
 	GOOS=darwin golangci-lint run
 	GOOS=linux golangci-lint run
 	GOOS=windows golangci-lint run
-	CLIVIZ_REQUIRE_SANDBOX=1 $(MAKE) test
+	CLIVIZ_REQUIRE_TOOLS=1 $(MAKE) test
 	$(MAKE) build
 
 install:

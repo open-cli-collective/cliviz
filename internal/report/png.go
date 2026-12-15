@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -35,7 +34,7 @@ func PNG(ctx context.Context, dir string) error {
 		if err != nil {
 			return fmt.Errorf("photograph the card: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "card-"+theme+".png"), png, 0o644); err != nil {
+		if err := replace(dir, "card-"+theme+".png", png); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,113 @@
+package report
+
+import (
+	"bytes"
+	"context"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/open-cli-collective/cliviz/internal/compare"
+	"github.com/open-cli-collective/cliviz/internal/samples"
+	"github.com/open-cli-collective/cliviz/internal/sandbox"
+)
+
+func report(outcomes ...compare.Outcome) *compare.Report {
+	r := &compare.Report{Tool: "tool"}
+	for _, o := range outcomes {
+		r.Tries = append(r.Tries, compare.Try{Sample: samples.Sample{Args: []string{"send", "a b"}}, Outcome: o, After: sandbox.Result{Exit: 1, Stderr: "Error: <b>no</b>"}})
+	}
+	return r
+}
+
+func TestHeadline(t *testing.T) {
+	added := report(compare.Works)
+	added.Added = []compare.Change{{Path: "new"}, {Path: "a", Flag: "--x"}, {Path: "b", Flag: "--x"}}
+	for want, r := range map[string]*compare.Report{
+		"1 of 2 documented commands stops working":                                               report(compare.Breaks, compare.Works, compare.New),
+		"1 new command, 1 new flag; every documented command is still accepted":                  added,
+		"No change to commands or flags; 1 documented command no longer finishes":                report(compare.Works, compare.Unfinished),
+		"1 documented command with different output; every documented command is still accepted": report(compare.Output),
+		"No change to commands or flags":                                                         report(),
+	} {
+		if got := Headline(r); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestWriteEscapesWhatTheToolPrints(t *testing.T) {
+	dir := t.TempDir()
+	if err := Write(dir, report(compare.Breaks), Notes{Decisions: []Decision{{Title: "break now?", Body: "Scripts must change."}}}); err != nil {
+		t.Fatal(err)
+	}
+	html, err := os.ReadFile(filepath.Join(dir, "report.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(html), "<b>no</b>") || !strings.Contains(string(html), "To decide: break now?") || !strings.Contains(string(html), "tool send &#34;a b&#34;") {
+		t.Errorf("card: %s", html)
+	}
+}
+
+// The compared change can commit links where the card goes.
+func TestWriteDoesNotFollowLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("making links needs a privilege")
+	}
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	out := filepath.Join(dir, "out")
+	if err := os.WriteFile(victim, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(out, "diff.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(out, report(), Notes{}); err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := os.ReadFile(victim); string(text) != "mine" {
+		t.Errorf("wrote through a link: %q", text)
+	}
+	if err := os.Symlink(out, filepath.Join(dir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(filepath.Join(dir, "linked"), report(), Notes{}); err == nil {
+		t.Error("wrote into a linked directory")
+	}
+}
+
+func TestPNG(t *testing.T) {
+	dir := t.TempDir()
+	if err := Write(dir, report(compare.Breaks), Notes{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := PNG(context.Background(), dir); err != nil {
+		if os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
+			t.Skip(err)
+		}
+		t.Fatal(err)
+	}
+	var images [][]byte
+	for _, theme := range []string{"light", "dark"} {
+		data, err := os.ReadFile(filepath.Join(dir, "card-"+theme+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil || c.Width != 2160 || c.Height < 200 {
+			t.Errorf("%s: %+v, %v", theme, c, err)
+		}
+		images = append(images, data)
+	}
+	if bytes.Equal(images[0], images[1]) {
+		t.Error("both themes look the same")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"cmp"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"os"
@@ -100,7 +101,9 @@ func Headline(r *compare.Report) string {
 		parts = []string{"no change to commands or flags"}
 	}
 	s := strings.Join(parts, ", ")
-	if before > 0 {
+	if n := r.Count(compare.Unfinished); n > 0 {
+		s += fmt.Sprintf("; %s no longer %s", plural(n, "documented command"), verb(n, "finishes", "finish"))
+	} else if before > 0 {
 		s += "; every documented command is still accepted"
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
@@ -110,10 +113,13 @@ func build(r *compare.Report, notes Notes) view {
 	v := view{Report: r, Decisions: notes.Decisions, Headline: cmp.Or(notes.Headline, Headline(r))}
 	rows := map[string]*row{}
 	var order []*row
-	var fixed []string
+	var fixed, hung []string
 	for _, t := range r.Tries {
 		switch t.Outcome {
-		case compare.New, compare.NewlyRefused, compare.NeverWorked:
+		case compare.New, compare.NewlyRefused, compare.NeverWorked, compare.Unknown:
+			continue
+		case compare.Unfinished:
+			hung = append(hung, Command(r.Tool, t.Args))
 			continue
 		case compare.Fixed:
 			fixed = append(fixed, Command(r.Tool, t.Args))
@@ -166,6 +172,7 @@ func build(r *compare.Report, notes Notes) view {
 	none := func(compare.Change) string { return "" }
 	for _, l := range []list{
 		{"Documented by this change, but does not exist", "bad", refused},
+		{"Did not finish with this change", "bad", hung},
 		{"New", "add", lines(r, r.Added, func(c compare.Change) string {
 			if c.Flag != "" {
 				_, kind, _ := strings.Cut(c.After, c.Flag)
@@ -314,6 +321,9 @@ func plural(n int, noun string) string {
 
 // Write puts report.html, diff.json and blurb.md in dir.
 func Write(dir string, r *compare.Report, notes Notes) error {
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a link, so the card was not written; name another directory with --out", dir)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -327,11 +337,27 @@ func Write(dir string, r *compare.Report, notes Notes) error {
 		return err
 	}
 	for name, body := range map[string][]byte{"report.html": html.Bytes(), "diff.json": append(data, '\n'), "blurb.md": []byte(blurb(v))} {
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
+		if err := replace(dir, name, body); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// replace writes a file by renaming a new one into place. The compared change
+// may have committed a link with this name, and writing through it would change
+// a file somewhere else.
+func replace(dir, name string, body []byte) error {
+	f, err := os.CreateTemp(dir, ".cliviz-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(body)
+	if err = errors.Join(err, f.Chmod(0o644), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, name))
 }
 
 // blurb is the text to put in a pull request, with the card as an image.
@@ -347,6 +373,7 @@ func blurb(v view) string {
 	}{
 		{"Documented commands that stop working", compare.Breaks, true},
 		{"Documented by this change, but does not exist", compare.NewlyRefused, true},
+		{"Documented commands that did not finish with this change", compare.Unfinished, false},
 		{"Documented commands whose output differs", compare.Output, false},
 	} {
 		n := v.Count(s.want)

@@ -8,4 +8,5 @@ tool list --nope
 tool clock
 tool greet Sam
 tool whoami
+tool later
 ```

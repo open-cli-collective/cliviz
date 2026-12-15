@@ -67,7 +67,7 @@ func needSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := sandbox.New(context.Background(), t.TempDir(), self); err != nil {
-		if os.Getenv("CLIVIZ_REQUIRE_SANDBOX") == "" {
+		if os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
 			t.Skip(err)
 		}
 		t.Fatal(err)
@@ -106,6 +106,7 @@ func TestCompare(t *testing.T) {
 		"list --wide":  compare.New,          // added with its documentation
 		"list --tall":  compare.NewlyRefused, // documented, never added
 		"list --nope":  compare.NeverWorked,
+		"later":        compare.Fixed,
 	} {
 		if got[args] != want {
 			t.Errorf("%s: got %q, want %q", args, got[args], want)

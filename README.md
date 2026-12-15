@@ -38,7 +38,8 @@ Options for tools that need more:
 | `--build 'make build && cp bin/mytool "$CLIVIZ_OUT"'` | `go build ./cmd/<tool>` is not how the tool is built |
 | `--setup 'profiles add default'` | commands are refused until something is configured |
 | `--env NAME=VALUE` | the tool needs a setting, for example to run without a keychain |
-| `--docs`, `--extra-docs` | commands are documented somewhere other than `README.md`, `docs/` and `skills/` |
+| `--docs guide` | commands are documented elsewhere in the repository. It replaces the default `README.md`, `docs` and `skills`, so repeat the ones you still want |
+| `--extra-docs ../other/docs` | commands are also documented outside the repository |
 | `--notes notes.json` | you want your own headline, or questions for the reviewer, on the card |
 
 A notes file looks like this:
@@ -54,13 +55,18 @@ A notes file looks like this:
 
 - **Documented commands.** Commands come from the tool's `--help` output and from Markdown code. One counts as accepted when the tool does not reject the command line. With no network or account most commands then fail, and that is expected: cliviz tells you a command is still understood, not that it still does the right thing.
 - **Output.** When both builds accept a command and print something different, `blurb.md` lists it, and the card shows the first line that differs unless other commands stop working. A command whose output changes from run to run is left out.
+- **Commands that hang.** One that finished before and no longer does is listed. One that did not finish before is left out.
 - **Commands and flags.** Read from `--help`. One that is gone from the help but still works is listed as hidden, not removed.
 
 It reads the help layout that [Cobra](https://github.com/spf13/cobra) prints. Other layouts may be read only in part.
 
 ## Isolation
 
-The built tool runs with no network, no stored credentials, none of your environment variables, and an empty home directory, using `sandbox-exec` on macOS and [bubblewrap](https://github.com/containers/bubblewrap) on Linux. Before running anything, cliviz checks from inside that the network and your home directory are out of reach, and stops if they are not. It does not run on Windows.
+The built tool runs with no network, no stored credentials, none of your environment variables, no terminal, and an empty home directory. Before running anything, cliviz checks from inside that the network, your home directory, your environment and your terminal are out of reach, and stops if they are not.
+
+- **macOS** uses `sandbox-exec`. Files outside your home directory that you can read stay readable, apart from keychains and mounted volumes, and what the tool prints is saved in `diff.json` and can reach the card.
+- **Linux** uses [bubblewrap](https://github.com/containers/bubblewrap), which you install as the `bubblewrap` package. The tool sees only system programs and libraries. Bubblewrap needs unprivileged user namespaces, which recent Ubuntu releases restrict. On a disposable CI runner, `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them. That setting loosens the whole system, so on a workstation give bubblewrap its own AppArmor profile instead.
+- **Windows** is not supported.
 
 **The build step is not isolated.** It runs on your machine as you, with your environment, and can do whatever the pull request's build does. Run cliviz on code you would build anyway, or in a CI job that holds no secrets.
 

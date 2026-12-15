@@ -53,10 +53,10 @@ func Checkout(ctx context.Context, dir, sha, path string) (func(), error) {
 // File is one text file of a commit.
 type File struct{ Path, Text string }
 
-// Docs returns the files of a commit that match any of the git pathspecs.
+// Docs returns the files of a commit that matches selects. Paths are from the
+// repository's root, even when dir is below it.
 func Docs(ctx context.Context, dir, sha string, specs []string) ([]File, error) {
-	args := []string{"ls-tree", "-r", "-z", "--name-only", sha}
-	names, err := Git(ctx, dir, args...)
+	names, err := Git(ctx, dir, "ls-tree", "-r", "-z", "--full-tree", "--name-only", sha)
 	if err != nil {
 		return nil, err
 	}

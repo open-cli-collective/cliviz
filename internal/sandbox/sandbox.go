@@ -100,7 +100,7 @@ func (b *Box) prove(ctx context.Context, self string) error {
 		return err
 	}
 	defer os.RemoveAll(home)
-	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), b.userHome}, nil, 20*time.Second)
+	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), b.userHome, "HOME=" + os.Getenv("HOME")}, nil, 20*time.Second)
 	if err != nil {
 		return err
 	}
@@ -112,7 +112,7 @@ func (b *Box) prove(ctx context.Context, self string) error {
 
 // Probe runs inside the box when args ask for it. It reports handled=false otherwise.
 func Probe(args []string, out io.Writer) (code int, handled bool) {
-	if len(args) != 3 || args[0] != probeArg {
+	if len(args) != 4 || args[0] != probeArg {
 		return 0, false
 	}
 	var open []string
@@ -122,6 +122,13 @@ func Probe(args []string, out io.Writer) (code int, handled bool) {
 	}
 	if _, err := os.ReadDir(args[2]); err == nil {
 		open = append(open, "the user's home directory is readable")
+	}
+	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		_ = tty.Close()
+		open = append(open, "the user's terminal is reachable")
+	}
+	if env, err := parentEnvironment(); err == nil && strings.Contains(env, args[3]) {
+		open = append(open, "the caller's environment is readable")
 	}
 	mark := filepath.Join(os.Getenv("HOME"), "probe")
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
@@ -209,8 +216,11 @@ func (b *Box) profile(home string) string {
 		`(deny process-exec (literal "/usr/bin/security") (literal "/usr/bin/open") (literal "/usr/bin/osascript") (literal "/bin/launchctl"))`,
 		fmt.Sprintf(`(deny file-read* (subpath %q) (subpath "/Library/Keychains") (subpath "/Volumes"))`, b.userHome),
 		fmt.Sprintf("(allow file-read* (subpath %q))", b.work),
+		// Either of these alone still lets one process read another's environment.
+		"(deny process-info*)", "(allow process-info* (target self))", `(deny sysctl-read (sysctl-name-prefix "kern.procargs"))`,
 		`(deny file-write*)`,
-		fmt.Sprintf(`(allow file-write* (subpath %q) (subpath "/dev"))`, home),
+		`(deny file-read* file-write* (literal "/dev/tty"))`,
+		fmt.Sprintf(`(allow file-write* (subpath %q) (literal "/dev/null") (literal "/dev/zero") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))`, home),
 	}, "\n")
 }
 

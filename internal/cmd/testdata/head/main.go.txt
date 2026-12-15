@@ -59,6 +59,8 @@ func main() {
 	switch args[0] {
 	case "clock":
 		fmt.Println(time.Now().UnixNano())
+	case "later":
+		fmt.Println("now")
 	case "greet":
 		fmt.Println(greeting, strings.Join(args[1:], " "))
 	case "whoami":

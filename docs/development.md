@@ -1,6 +1,6 @@
 # Development
 
-`make check` runs what CI runs. The isolation tests skip where isolation is not installed, and fail instead when `CLIVIZ_REQUIRE_SANDBOX=1`.
+`make check` runs what CI runs. It needs `golangci-lint`, Chrome, and bubblewrap on Linux, and fails without them. `make test` skips the tests whose tool is missing, unless `CLIVIZ_REQUIRE_TOOLS=1`.
 
 ## Layout
 
@@ -18,7 +18,7 @@
 
 - Nothing from a compared commit runs outside `sandbox.Box.Run`, except its build.
 - `sandbox.New` fails when it cannot prove isolation. Do not add a way to continue without it.
-- A command is refused only when the tool rejects the command line. `refusal` and `absent` in `internal/compare` hold the messages that mean that. Add a parser's wording there.
+- A command is refused only when the tool rejects the command line: exit code 2, or a message that `absent` or `refusal` in `internal/compare` matches. `absent` holds the messages that mean a command or flag does not exist. Add a parser's wording to one of them and to `TestRefusedAndAbsent`.
 - A claim on the card comes from a run. Where a run cannot tell, such as a placeholder the tool rejects, the card says nothing.
 
-`internal/cmd/testdata` holds a small stand-in CLI in two versions. `TestCompare` builds both and checks every outcome, so a new outcome starts there.
+`internal/cmd/testdata` holds a small stand-in CLI in two versions. `TestCompare` builds and runs both. Outcomes that depend on timing are tested in `internal/compare`, with canned results in place of a CLI.

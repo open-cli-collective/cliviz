@@ -28,7 +28,7 @@ func newBox(t *testing.T) (*Box, string) {
 	work := t.TempDir()
 	b, err := New(context.Background(), work, self)
 	if err != nil {
-		if os.Getenv("CLIVIZ_REQUIRE_SANDBOX") == "" {
+		if os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
 			t.Skip(err)
 		}
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestProbeReportsWhatItCanReach(t *testing.T) {
 	}
 	// This wrapper runs the command with no isolation at all.
 	b.wrapper = filepath.Join(b.work, "open")
-	script := "#!/bin/sh\nwhile [ \"$1\" != \"--\" ] && [ \"$1\" != \"-p\" ]; do shift; done\n[ \"$1\" = -p ] && shift\nshift\ncase \"$1\" in /cliviz/*) shift; set -- " + b.work + "/probe \"$@\";; esac\nHOME=" + b.work + " exec \"$@\"\n"
+	script := "#!/bin/sh\nwhile [ \"$1\" != \"--\" ] && [ \"$1\" != \"-p\" ]; do shift; done\n[ \"$1\" = -p ] && shift\nshift\ncase \"$1\" in /cliviz/*) shift; set -- '" + b.work + "/probe' \"$@\";; esac\nHOME='" + b.work + "' exec \"$@\"\n"
 	if err := os.WriteFile(b.wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -116,8 +116,20 @@ func TestProbeReportsWhatItCanReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = b.prove(context.Background(), self)
-	if err == nil || !strings.Contains(err.Error(), "the network is reachable") || !strings.Contains(err.Error(), "home directory is readable") {
-		t.Errorf("got %v", err)
+	if err == nil {
+		t.Fatal("took no isolation for isolation")
+	}
+	for _, want := range []string{"the network is reachable", "home directory is readable", "the caller's environment is readable"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("did not notice that %s: %v", want, err)
+		}
+	}
+}
+
+func TestRunHasNoTerminal(t *testing.T) {
+	b, _ := newBox(t)
+	if r, _ := shell(t, b, "echo typed > /dev/tty", time.Minute); r.Exit == 0 {
+		t.Errorf("opened the terminal: %+v", r)
 	}
 }
 

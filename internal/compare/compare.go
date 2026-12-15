@@ -57,6 +57,8 @@ const (
 	Fixed        Outcome = "starts working"
 	NewlyRefused Outcome = "newly documented, does not exist"
 	New          Outcome = "newly documented, accepted"
+	Unfinished   Outcome = "did not finish with the change"
+	Unknown      Outcome = "did not finish before the change"
 	NeverWorked  Outcome = "refused, not because of the change"
 )
 
@@ -69,11 +71,12 @@ type Try struct {
 	After   sandbox.Result `json:"after"`
 }
 
-// refusal matches the messages common argument parsers print for a command line they reject.
-var refusal = regexp.MustCompile(`(?i)unknown (sub)?command|unknown (shorthand )?flag|no such (option|command)|unrecognized (sub)?command|unrecognized argument|unexpected argument|required flag|missing required|accepts (at most |between )?\d+ .*arg|requires (at least|exactly|at most) \d+|flag needs an argument|invalid argument|has been removed`)
+// refusal matches the other messages argument parsers print for a command line
+// they reject. What does not exist is in absent.
+var refusal = regexp.MustCompile(`(?i)required flag|missing required|accepts (at most |between )?\d+ .*arg|requires (at least|exactly|at most) \d+|flag needs an argument|invalid argument|has been removed`)
 
 // absent matches the refusals that mean a command or flag does not exist.
-var absent = regexp.MustCompile(`(?i)(unknown|unrecognized|no such) (sub)?(command|shorthand flag|flag|option|argument)|unexpected argument`)
+var absent = regexp.MustCompile(`(?i)(unknown|unrecognized|no such) (sub)?(command|shorthand flag|flag|option|argument)s?\b|unexpected argument`)
 
 // Refused reports whether the CLI rejected the command line itself, as opposed
 // to accepting it and then failing for want of a network or an account.
@@ -81,7 +84,7 @@ func Refused(r sandbox.Result) bool {
 	if r.TimedOut || r.Exit == 0 {
 		return false
 	}
-	return r.Exit == 2 || refusal.MatchString(r.Stderr) || refusal.MatchString(r.Stdout)
+	return r.Exit == 2 || absent.MatchString(r.Stderr) || absent.MatchString(r.Stdout) || refusal.MatchString(r.Stderr) || refusal.MatchString(r.Stdout)
 }
 
 // Reason is the line that says why a run failed.
@@ -96,7 +99,7 @@ func Reason(r sandbox.Result) string {
 		if first == "" {
 			first = line
 		}
-		if refusal.MatchString(line) {
+		if refusal.MatchString(line) || absent.MatchString(line) {
 			first = line
 			break
 		}
@@ -124,6 +127,10 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 			if parent(base.Commands, path) {
 				continue
 			}
+			if res.TimedOut {
+				r.Notes = append(r.Notes, fmt.Sprintf("Could not tell whether %q still works: its help did not finish.", r.Tool+" "+path))
+				continue
+			}
 			if res.Exit == 0 && surface.Names(res.Stdout, r.Tool, path) {
 				r.Hidden = append(r.Hidden, c)
 			} else {
@@ -147,9 +154,13 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 				}
 				continue
 			}
-			known, err := knows(ctx, head, path, name)
+			known, finished, err := knows(ctx, head, path, name)
 			if err != nil {
 				return err
+			}
+			if !finished {
+				r.Notes = append(r.Notes, fmt.Sprintf("Could not tell whether %q still works: its help did not finish.", strings.TrimSpace(r.Tool+" "+path)+" "+name))
+				continue
 			}
 			if known {
 				r.Hidden = append(r.Hidden, c)
@@ -183,13 +194,13 @@ func parent(commands map[string]surface.Command, path string) bool {
 
 // knows reports whether a build still parses a flag its help does not list.
 // "--help" comes last so the command stops there instead of running.
-func knows(ctx context.Context, s Side, path, flag string) (bool, error) {
+func knows(ctx context.Context, s Side, path, flag string) (known, finished bool, err error) {
 	res, err := s.Run(ctx, append(strings.Fields(path), flag+"=1", "--help"))
-	if err != nil {
-		return false, err
+	if err != nil || res.TimedOut {
+		return false, false, err
 	}
 	unknown := regexp.MustCompile(`(?i)(unknown|unrecognized|unexpected|no such|not defined)[^\n]*` + regexp.QuoteMeta(strings.TrimLeft(flag, "-")))
-	return !unknown.MatchString(res.Stderr + res.Stdout), nil
+	return !unknown.MatchString(res.Stderr + res.Stdout), true, nil
 }
 
 // valueTypes are the value names pflag prints by itself. Any other name is a
@@ -216,6 +227,27 @@ func describe(f surface.Flag) string {
 		s += " " + f.Type
 	}
 	return s
+}
+
+// Setup records the steps that were run before the commands. before and after
+// hold why each step failed on that build, or "".
+func (r *Report) Setup(steps, before, after []string) error {
+	var onlyHead []string
+	for i, step := range steps {
+		command := r.Tool + " " + step
+		switch {
+		case before[i] != "" && after[i] != "":
+			return fmt.Errorf("setup step %q failed on both builds: %s", step, after[i])
+		case before[i] != "":
+			onlyHead = append(onlyHead, command)
+		case after[i] != "":
+			r.Notes = append(r.Notes, fmt.Sprintf("The setup command %q does not work with this change: %s", command, after[i]))
+		}
+	}
+	if len(onlyHead) > 0 {
+		r.Notes = append(r.Notes, "Run first, and only possible with this change: "+strings.Join(onlyHead, "; ")+".")
+	}
+	return nil
 }
 
 // Try runs every documented command on both builds.
@@ -273,6 +305,11 @@ func (r *Report) try(ctx context.Context, s samples.Sample, old bool, base, head
 	}
 	before, after := !Refused(t.Before), !Refused(t.After)
 	switch {
+	case t.After.TimedOut && !t.Before.TimedOut:
+		t.Outcome = Unfinished
+	case t.Before.TimedOut:
+		// What it did before is not known, so neither is what changed.
+		t.Outcome = Unknown
 	case !old && after:
 		t.Outcome = New
 	case !old && absent.MatchString(t.After.Stderr+t.After.Stdout):
@@ -290,7 +327,7 @@ func (r *Report) try(ctx context.Context, s samples.Sample, old bool, base, head
 	default:
 		t.Outcome = Works
 		bothHelp := help(t.Before) && help(t.After)
-		if !t.Before.TimedOut && !t.After.TimedOut && !bothHelp && r.differ(t.Before, t.After) {
+		if !bothHelp && r.differ(t.Before, t.After) {
 			// A command whose output varies by itself says nothing about the change.
 			again, err := base.Run(ctx, s.Args)
 			if err != nil {
