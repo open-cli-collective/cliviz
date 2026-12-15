@@ -1,0 +1,95 @@
+// A stand-in CLI that prints help and errors the way Cobra does.
+package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"time"
+)
+
+const help = `A tool.
+
+Usage:
+  tool [command]
+
+Available Commands:
+  clock       Print the time
+  greet       Greet someone
+  list        List things
+  whoami      Say who you are
+
+Flags:
+  -h, --help   help for tool
+`
+
+const listHelp = `List things
+
+Usage:
+  tool list [flags]
+
+Examples:
+  tool list --all
+
+Flags:
+      --all         List everything
+  -h, --help        help for list
+      --limit int   Most to list
+      --quiet       Say less
+`
+
+var flags = []string{"--all", "--limit", "--quiet"}
+
+const greeting = "Hello"
+
+func main() {
+	args := os.Args[1:]
+	if len(args) == 0 || args[0] == "--help" {
+		fmt.Print(help)
+		return
+	}
+	if args[0] == "list" {
+		list(args[1:])
+		return
+	}
+	if args[len(args)-1] == "--help" {
+		fmt.Printf("Usage:\n  tool %s [flags]\n", args[0])
+		return
+	}
+	switch args[0] {
+	case "clock":
+		fmt.Println(time.Now().UnixNano())
+	case "greet":
+		fmt.Println(greeting, strings.Join(args[1:], " "))
+	case "whoami":
+		if _, err := net.DialTimeout("tcp", "192.0.2.1:443", time.Second); err != nil {
+			fail("cannot reach the server")
+		}
+	default:
+		fail(fmt.Sprintf("unknown command %q for \"tool\"", args[0]))
+	}
+}
+
+func list(args []string) {
+	for _, a := range args {
+		if a == "--help" {
+			fmt.Print(listHelp)
+			return
+		}
+		name, _, _ := strings.Cut(a, "=")
+		known := false
+		for _, f := range flags {
+			known = known || f == name
+		}
+		if !known {
+			fail("unknown flag: " + name)
+		}
+	}
+	fmt.Println("one")
+}
+
+func fail(message string) {
+	fmt.Fprintln(os.Stderr, "Error:", message)
+	os.Exit(1)
+}

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Headline}}</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#14171c);--ink:light-dark(#171a20,#e9ebef);--mute:light-dark(#5c6370,#9aa1ae);--line:light-dark(#dfe2e8,#2f343d);--bad:light-dark(#c8322b,#f0706a);--ok:light-dark(#1d8348,#4cc27d);--warn:light-dark(#a65f00,#e0a040)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:28px;display:grid;gap:28px}
+h1{font-size:28px;line-height:1.2;margin:2px 0 0;text-wrap:balance}h2{font-size:18px;margin:0 0 8px}p{margin:0}
+.m{color:var(--mute);font-size:14px}
+.term,li{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px}.two>b{font-weight:600}.wide{grid-column:1/-1}
+.term{background:#14171d;color:#dfe3ea;border:1px solid var(--line);border-radius:8px;padding:12px 16px;white-space:pre-wrap}
+.no{color:#ff8a84}.yes{color:#6fdc9c}.new{color:#f0c060}
+.grid{display:grid;grid-template-columns:170px 1fr 1fr;gap:8px 16px;align-items:center}.grid b{font-weight:600}
+.sq{display:flex;flex-wrap:wrap;gap:3px}.sq i{width:10px;height:10px;border-radius:2px;background:var(--ok)}.sq .r{background:var(--bad)}
+ul{margin:0;padding:0;list-style:none;display:grid;gap:6px}li{padding-left:22px;position:relative}li:before{position:absolute;left:2px;font-weight:700}
+.add li:before{content:"+";color:var(--ok)}.del li:before{content:"\2212";color:var(--bad)}.edit li:before{content:"~";color:var(--warn)}.bad li:before{content:"!";color:var(--bad)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:28px 16px}
+.ask{border-left:4px solid var(--warn);padding:2px 0 2px 14px}.ask+.ask{margin-top:14px}.ask b{display:block}
+@media(max-width:700px){.two,.grid{grid-template-columns:1fr}main{padding:18px}}
+</style></head><body><main>
+<header>{{with .Title}}<p class="m">{{.}}</p>{{end}}<h1>{{.Headline}}</h1></header>
+{{if .Breaks}}<section class="two"><b>Before</b><b>With this change</b>
+{{range .Breaks}}<div class="term">{{.Command}}
+<span class="yes">{{.Before}}</span></div><div class="term">{{.Command}}
+<span class="no">refused: {{.After}}</span></div>{{if .Also}}<p class="m wide">{{.Also}} more are refused for the same reason.</p>{{end}}
+{{end}}{{if .MoreBreaks}}<p class="m wide">Other reasons for refusal: {{.MoreBreaks}}. The text below the card lists every command.</p>{{end}}</section>{{end}}
+{{if .Rows}}<section><div class="grid"><b>Commands tried</b><b>Accepted before ({{.AcceptedBefore}})</b><b>Accepted with this change ({{.AcceptedAfter}})</b>
+{{range .Rows}}<span>{{.Name}}</span><div class="sq">{{range .Lost}}<i></i>{{end}}{{range .Same}}<i></i>{{end}}{{range .Gained}}<i class="r"></i>{{end}}</div><div class="sq">{{range .Lost}}<i class="r"></i>{{end}}{{range .Same}}<i></i>{{end}}{{range .Gained}}<i></i>{{end}}</div>
+{{end}}</div></section>{{end}}
+{{if .Unbroken}}<section><h2>{{len .Unbroken}} documented commands tried, all still accepted</h2><div class="sq">{{range .Unbroken}}<i></i>{{end}}</div></section>{{end}}
+{{if .Outputs}}<section class="two"><h2 class="wide">Accepted, with different output</h2><b>Before</b><b>With this change</b>
+{{range .Outputs}}<div class="term">{{.Command}}
+{{.Before}}</div><div class="term">{{.Command}}
+<span class="new">{{.After}}</span></div>{{if .Also}}<p class="m wide">{{.Also}} more differ in the same way.</p>{{end}}
+{{end}}{{if .MoreOutputs}}<p class="m wide">Other differences: {{.MoreOutputs}}. The text below the card lists every command.</p>{{end}}</section>{{end}}
+{{if .Lists}}<div class="cols">{{range .Lists}}<section><h2>{{.Title}}</h2><ul class="{{.Class}}">{{range .Lines}}<li>{{.}}</li>{{end}}</ul></section>{{end}}</div>{{end}}
+{{if .Decisions}}<section>{{range .Decisions}}<div class="ask"><b>To decide: {{.Title}}</b>{{.Body}}</div>{{end}}</section>{{end}}
+{{if not .Tries}}<p class="m">No documented commands were found, so none were tried.</p>{{end}}
+{{range .Notes}}<p class="m">{{.}}</p>{{end}}
+</main></body></html>

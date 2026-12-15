@@ -1,0 +1,27 @@
+version: "2"
+
+linters:
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - misspell
+  exclusions:
+    rules:
+      - linters:
+          - errcheck
+        source: "defer (.*\\.Close|os\\.Remove(All)?)\\("
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/open-cli-collective/cliviz
+
+run:
+  timeout: 5m

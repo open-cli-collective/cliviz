@@ -1,4 +1,5 @@
 /bin/
 /dist/
-/out/
+/cliviz-out/
+/coverage.out
 .DS_Store

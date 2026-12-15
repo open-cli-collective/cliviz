@@ -1,0 +1,242 @@
+// Package sandbox runs a built CLI where it cannot reach the network, stored
+// credentials or the user's files. It proves that before running anything.
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const (
+	probeArg   = "__sandbox-probe"
+	outputCap  = 1 << 20
+	linuxHome  = "/home/cliviz"
+	linuxTools = "/cliviz"
+)
+
+// Box runs commands in isolation. Work is the only directory they can write to.
+type Box struct {
+	work, userHome, wrapper string
+}
+
+// Result is what one run printed and how it ended.
+type Result struct {
+	Exit     int    `json:"exit"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	TimedOut bool   `json:"timed_out,omitempty"`
+}
+
+// New prepares isolation below work and runs self, the cliviz binary, inside it
+// to prove that the network and the user's home directory are out of reach.
+func New(ctx context.Context, work, self string) (*Box, error) {
+	work, err := filepath.EvalSymlinks(work)
+	if err != nil {
+		return nil, err
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	if userHome, err = filepath.EvalSymlinks(userHome); err != nil {
+		return nil, err
+	}
+	b := &Box{work: work, userHome: userHome}
+	tool := map[string]string{"darwin": "sandbox-exec", "linux": "bwrap"}[runtime.GOOS]
+	if tool == "" {
+		return nil, fmt.Errorf("no isolation is available on %s, so no commands were run; use macOS or Linux", runtime.GOOS)
+	}
+	if b.wrapper, err = exec.LookPath(tool); err != nil {
+		hint := ""
+		if tool == "bwrap" {
+			hint = "; install the bubblewrap package"
+		}
+		return nil, fmt.Errorf("%s is needed to isolate commands%s: %w", tool, hint, err)
+	}
+	if err := b.prove(ctx, self); err != nil {
+		return nil, fmt.Errorf("could not confirm isolation, so no commands were run: %w", err)
+	}
+	return b, nil
+}
+
+// prove runs the probe against a listener that is known to answer outside the box.
+func (b *Box) prove(ctx context.Context, self string) error {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	c, err := net.DialTimeout("tcp", l.Addr().String(), 2*time.Second)
+	if err != nil {
+		return fmt.Errorf("the probe's own listener does not answer: %w", err)
+	}
+	_ = c.Close()
+
+	bin := filepath.Join(b.work, "probe")
+	if err := copyFile(self, bin, 0o700); err != nil {
+		return err
+	}
+	defer os.Remove(bin)
+	home, err := os.MkdirTemp(b.work, "home-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(home)
+	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), b.userHome}, nil, 20*time.Second)
+	if err != nil {
+		return err
+	}
+	if r.Exit != 0 || strings.TrimSpace(r.Stdout) != "isolated" {
+		return fmt.Errorf("probe exited %d: %s", r.Exit, strings.TrimSpace(r.Stdout+" "+r.Stderr))
+	}
+	return nil
+}
+
+// Probe runs inside the box when args ask for it. It reports handled=false otherwise.
+func Probe(args []string, out io.Writer) (code int, handled bool) {
+	if len(args) != 3 || args[0] != probeArg {
+		return 0, false
+	}
+	var open []string
+	if c, err := net.DialTimeout("tcp", args[1], 2*time.Second); err == nil {
+		_ = c.Close()
+		open = append(open, "the network is reachable")
+	}
+	if _, err := os.ReadDir(args[2]); err == nil {
+		open = append(open, "the user's home directory is readable")
+	}
+	mark := filepath.Join(os.Getenv("HOME"), "probe")
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		open = append(open, "its own home directory is not writable: "+err.Error())
+	}
+	if len(open) > 0 {
+		_, _ = fmt.Fprintln(out, strings.Join(open, "; "))
+		return 1, true
+	}
+	_, _ = fmt.Fprintln(out, "isolated")
+	return 0, true
+}
+
+// Home makes an empty home directory, or a copy of from when it is set.
+func (b *Box) Home(from string) (string, error) {
+	home, err := os.MkdirTemp(b.work, "home-")
+	if err != nil || from == "" {
+		return home, err
+	}
+	return home, os.CopyFS(home, os.DirFS(from))
+}
+
+// Run runs bin with home as its home and working directory. Only env and a
+// minimal PATH are set. A run that outlives timeout is stopped with its children.
+func (b *Box) Run(ctx context.Context, bin, home string, args, env []string, timeout time.Duration) (Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, b.wrapper, b.wrap(bin, home, args)...)
+	inside := home
+	if runtime.GOOS == "linux" {
+		inside = linuxHome
+	}
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + inside, "TMPDIR=" + inside, "NO_COLOR=1", "LC_ALL=C"}, env...)
+	cmd.Dir = home
+	stdout, stderr := &capped{}, &capped{}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.WaitDelay = 2 * time.Second
+	ownGroup(cmd)
+	err := cmd.Run()
+	killGroup(cmd)
+	tidy := func(s string) string { return strings.ReplaceAll(s, inside, "~") }
+	r := Result{Exit: cmd.ProcessState.ExitCode(), Stdout: tidy(stdout.String()), Stderr: tidy(stderr.String())}
+	var exit *exec.ExitError
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		r.TimedOut = true
+		return r, nil
+	case ctx.Err() != nil:
+		return r, ctx.Err()
+	case err == nil, errors.As(err, &exit), errors.Is(err, exec.ErrWaitDelay):
+		return r, nil
+	}
+	return r, err
+}
+
+func (b *Box) wrap(bin, home string, args []string) []string {
+	if runtime.GOOS == "linux" {
+		name := filepath.Base(bin)
+		w := []string{
+			"--unshare-all", "--die-with-parent", "--new-session",
+			"--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+			"--bind", home, linuxHome, "--ro-bind", bin, linuxTools + "/" + name, "--chdir", linuxHome,
+		}
+		for _, dir := range []string{"/bin", "/sbin", "/lib", "/lib64"} {
+			if target, err := os.Readlink(dir); err == nil {
+				w = append(w, "--symlink", target, dir)
+			} else if _, err := os.Stat(dir); err == nil {
+				w = append(w, "--ro-bind", dir, dir)
+			}
+		}
+		for _, file := range []string{"/etc/ld.so.cache", "/etc/ssl", "/etc/localtime"} {
+			w = append(w, "--ro-bind-try", file, file)
+		}
+		return append(append(w, "--", linuxTools+"/"+name), args...)
+	}
+	return append([]string{"-p", b.profile(home), bin}, args...)
+}
+
+// profile is the macOS rule set. Later rules win.
+func (b *Box) profile(home string) string {
+	return strings.Join([]string{
+		"(version 1)", "(allow default)",
+		"(deny network*)", "(deny appleevent-send)", "(deny lsopen)",
+		`(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd") (global-name "com.apple.pasteboard.1"))`,
+		`(deny process-exec (literal "/usr/bin/security") (literal "/usr/bin/open") (literal "/usr/bin/osascript") (literal "/bin/launchctl"))`,
+		fmt.Sprintf(`(deny file-read* (subpath %q) (subpath "/Library/Keychains") (subpath "/Volumes"))`, b.userHome),
+		fmt.Sprintf("(allow file-read* (subpath %q))", b.work),
+		`(deny file-write*)`,
+		fmt.Sprintf(`(allow file-write* (subpath %q) (subpath "/dev"))`, home),
+	}, "\n")
+}
+
+type capped struct{ b strings.Builder }
+
+func (c *capped) String() string { return c.b.String() }
+func (c *capped) Write(p []byte) (int, error) {
+	if room := outputCap - c.b.Len(); room > 0 {
+		c.b.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+func copyFile(from, to string, mode os.FileMode) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
