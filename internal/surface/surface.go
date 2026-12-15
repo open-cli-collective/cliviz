@@ -2,6 +2,7 @@
 package surface
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,9 +22,14 @@ type Command struct {
 	Usage string          `json:"usage"`
 	Flags map[string]Flag `json:"flags"`
 	Help  string          `json:"-"`
+	// Unread is set when the command is listed but its help could not be read.
+	Unread bool `json:"unread,omitempty"`
 }
 
 const maxDepth = 8
+
+// ErrUnread means a command gave no help to read.
+var ErrUnread = errors.New("no help to read")
 
 var (
 	header    = regexp.MustCompile(`^(\S.*):\s*$`)
@@ -32,12 +38,17 @@ var (
 )
 
 // Walk visits every command the help lists, starting at the root, whose path is "".
-// help returns the text that "<tool> <path> --help" prints.
+// help returns the text that "<tool> <path> --help" prints, or ErrUnread.
 func Walk(help func(path []string) (string, error)) (map[string]Command, error) {
 	out := map[string]Command{}
 	var visit func(path []string, parent string) error
 	visit = func(path []string, parent string) error {
 		text, err := help(path)
+		if errors.Is(err, ErrUnread) && len(path) > 0 {
+			name := strings.Join(path, " ")
+			out[name] = Command{Path: name, Unread: true}
+			return nil
+		}
 		if err != nil {
 			return err
 		}

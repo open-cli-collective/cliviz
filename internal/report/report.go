@@ -35,6 +35,27 @@ type Decision struct {
 	Body  string `json:"body"`
 }
 
+// ReadNotes reads a notes file. An empty path means no notes.
+func ReadNotes(path string) (Notes, error) {
+	var n Notes
+	if path == "" {
+		return n, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return n, err
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&n); err != nil {
+		return n, fmt.Errorf("read %s: %w", path, err)
+	}
+	if d.More() {
+		return n, fmt.Errorf("read %s: more than one value", path)
+	}
+	return n, nil
+}
+
 // listed is how many lines a list on the card holds before it is cut.
 const listed = 12
 
@@ -94,6 +115,7 @@ func Headline(r *compare.Report) string {
 	count(r.Removed, "removed")
 	count(r.Added, "new")
 	count(r.Changed, "changed")
+	count(r.Hidden, "hidden")
 	if n := r.Count(compare.Output); n > 0 {
 		parts = append(parts, plural(n, "documented command")+" with different output")
 	}

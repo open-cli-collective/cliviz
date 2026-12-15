@@ -59,8 +59,8 @@ func side(answers map[string]sandbox.Result, documented ...string) Side {
 
 func TestTryTimeouts(t *testing.T) {
 	hung := sandbox.Result{Exit: -1, TimedOut: true}
-	base := side(map[string]sandbox.Result{"slow": hung, "both": hung}, "hangs", "slow", "both")
-	head := side(map[string]sandbox.Result{"hangs": hung, "both": hung})
+	base := side(map[string]sandbox.Result{"slow": hung, "both": hung, "serve": failed("unknown command"), "later": failed("unknown command")}, "hangs", "slow", "both", "later")
+	head := side(map[string]sandbox.Result{"hangs": hung, "both": hung, "serve": hung, "later": hung}, "serve")
 	r := &Report{Tool: "tool"}
 	if err := r.Try(context.Background(), base, head, 2); err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestTryTimeouts(t *testing.T) {
 	for _, try := range r.Tries {
 		got[try.Args[0]] = try.Outcome
 	}
-	if got["hangs"] != Unfinished || got["slow"] != Unknown || got["both"] != Unknown {
+	if got["hangs"] != Unfinished || got["slow"] != Unknown || got["both"] != Unknown || got["serve"] != Unknown || got["later"] != Unknown {
 		t.Errorf("got %v", got)
 	}
 }
@@ -86,6 +86,22 @@ func TestSurfaceDoesNotGuessWhenHelpHangs(t *testing.T) {
 	}
 	if len(r.Removed)+len(r.Hidden) != 0 || len(r.Notes) != 2 {
 		t.Errorf("removed %v, hidden %v, notes %q", r.Removed, r.Hidden, r.Notes)
+	}
+}
+
+func TestSurfaceSkipsHelpItCouldNotRead(t *testing.T) {
+	read := surface.Command{Path: "x", Usage: "tool x <id>", Flags: map[string]surface.Flag{"--a": {Name: "--a"}}}
+	unread := surface.Command{Path: "x", Unread: true}
+	for _, c := range [][2]surface.Command{{read, unread}, {unread, read}} {
+		base, head := side(nil), side(nil)
+		base.Commands, head.Commands = map[string]surface.Command{"x": c[0]}, map[string]surface.Command{"x": c[1]}
+		r := &Report{Tool: "tool"}
+		if err := Surface(context.Background(), r, base, head); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Added)+len(r.Removed)+len(r.Changed)+len(r.Hidden) != 0 || len(r.Notes) != 1 {
+			t.Errorf("got %+v", r)
+		}
 	}
 }
 

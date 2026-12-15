@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,10 +28,10 @@ func newBox(t *testing.T) (*Box, string) {
 	}
 	work := t.TempDir()
 	b, err := New(context.Background(), work, self)
+	if errors.Is(err, ErrUnavailable) && os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
+		t.Skip(err)
+	}
 	if err != nil {
-		if os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
-			t.Skip(err)
-		}
 		t.Fatal(err)
 	}
 	return b, work
@@ -126,10 +127,61 @@ func TestProbeReportsWhatItCanReach(t *testing.T) {
 	}
 }
 
+// A test run often has no terminal to reach, so this one starts again inside one.
 func TestRunHasNoTerminal(t *testing.T) {
+	if os.Getenv("CLIVIZ_IN_TERMINAL") == "" {
+		newBox(t)
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"-q", "/dev/null", self, "-test.run=^TestRunHasNoTerminal$", "-test.v"}
+		if runtime.GOOS == "linux" {
+			args = []string{"-qec", "'" + self + "' -test.run='^TestRunHasNoTerminal$' -test.v", "/dev/null"}
+		}
+		cmd := exec.Command("script", args...)
+		cmd.Env = append(os.Environ(), "CLIVIZ_IN_TERMINAL=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestRunHasNoTerminal") {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("the test has no terminal to keep a command from: %v", err)
+	}
+	_ = tty.Close()
+	var said strings.Builder
+	if Probe([]string{probeArg, "127.0.0.1:1", "/nonexistent", "HOME=/nonexistent"}, &said); !strings.Contains(said.String(), "terminal is reachable") {
+		t.Errorf("the probe did not notice the terminal: %s", said.String())
+	}
 	b, _ := newBox(t)
 	if r, _ := shell(t, b, "echo typed > /dev/tty", time.Minute); r.Exit == 0 {
 		t.Errorf("opened the terminal: %+v", r)
+	}
+}
+
+// The next command gets a copy of the home that a setup command used.
+func TestHomeIsNotCopiedThroughALink(t *testing.T) {
+	b, work := newBox(t)
+	secret := filepath.Join(work, "secret")
+	if err := os.Mkdir(secret, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secret, "key"), []byte("hunter2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, home := shell(t, b, `cd / && rmdir "$HOME" && ln -s `+secret+` "$HOME"`, time.Minute)
+	if info, err := os.Lstat(home); err != nil || !info.IsDir() {
+		t.Errorf("a command replaced its home: %v, %v", info, err)
+	}
+	linked := filepath.Join(work, "linked")
+	if err := os.Symlink(secret, linked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Home(linked); err == nil {
+		t.Error("copied a home through a link")
 	}
 }
 

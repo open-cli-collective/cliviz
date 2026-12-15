@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -26,7 +27,10 @@ func report(outcomes ...compare.Outcome) *compare.Report {
 func TestHeadline(t *testing.T) {
 	added := report(compare.Works)
 	added.Added = []compare.Change{{Path: "new"}, {Path: "a", Flag: "--x"}, {Path: "b", Flag: "--x"}}
+	hidden := report(compare.Works)
+	hidden.Hidden = []compare.Change{{Path: "a", Flag: "--old"}}
 	for want, r := range map[string]*compare.Report{
+		"1 hidden flag; every documented command is still accepted":                              hidden,
 		"1 of 2 documented commands stops working":                                               report(compare.Breaks, compare.Works, compare.New),
 		"1 new command, 1 new flag; every documented command is still accepted":                  added,
 		"No change to commands or flags; 1 documented command no longer finishes":                report(compare.Works, compare.Unfinished),
@@ -90,7 +94,7 @@ func TestPNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := PNG(context.Background(), dir); err != nil {
-		if os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
+		if errors.Is(err, ErrNoChrome) && os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
 			t.Skip(err)
 		}
 		t.Fatal(err)
@@ -109,5 +113,17 @@ func TestPNG(t *testing.T) {
 	}
 	if bytes.Equal(images[0], images[1]) {
 		t.Error("both themes look the same")
+	}
+}
+
+func TestReadNotes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.json")
+	for text, ok := range map[string]bool{`{"headline":"x","decisions":[{"title":"t","body":"b"}]}`: true, `{"heading":"x"}`: false, `{"headline":"x"} {}`: false} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadNotes(path); (err == nil) != ok {
+			t.Errorf("%s: %v", text, err)
+		}
 	}
 }

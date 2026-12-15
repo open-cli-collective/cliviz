@@ -9,7 +9,7 @@ import (
 
 func TestDocsReadsFromTheRootOfTheRepository(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
-	for name, text := range map[string]string{"README.md": "root", "sub/README.md": "sub", "docs/a/b.md": "deep", "src/x.go": "code"} {
+	for name, text := range map[string]string{"README.md": "root", "sub/README.md": "sub", "docs/a/b.md": "deep", "src/x.go": "code", "docs/run.sh": "script"} {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

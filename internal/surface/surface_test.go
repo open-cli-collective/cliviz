@@ -65,3 +65,15 @@ func TestNames(t *testing.T) {
 		t.Error("help text attributed to the wrong command")
 	}
 }
+
+func TestWalkKeepsACommandWhoseHelpIsMissing(t *testing.T) {
+	got, err := Walk(func(path []string) (string, error) {
+		if len(path) > 0 {
+			return "", ErrUnread
+		}
+		return root, nil
+	})
+	if err != nil || !got["items"].Unread {
+		t.Errorf("%v, %+v", err, got)
+	}
+}

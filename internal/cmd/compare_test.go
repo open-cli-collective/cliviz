@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,10 +67,11 @@ func needSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sandbox.New(context.Background(), t.TempDir(), self); err != nil {
-		if os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
-			t.Skip(err)
-		}
+	_, err = sandbox.New(context.Background(), t.TempDir(), self)
+	if errors.Is(err, sandbox.ErrUnavailable) && os.Getenv("CLIVIZ_REQUIRE_TOOLS") == "" {
+		t.Skip(err)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 }

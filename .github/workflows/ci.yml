@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest] # macOS is built in test-platform
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -29,12 +29,12 @@ jobs:
           go-version-file: go.mod
 
   build:
-    needs: [build-platform]
+    needs: [build-platform, test-platform]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: echo "::error::a build-platform leg failed or was cancelled" && exit 1
+        run: echo "::error::a platform failed to build, or its tests did" && exit 1
 
   # Isolation is different code on each system, so it is tested on each.
   test-platform:
@@ -57,6 +57,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # macOS runners queue for a long time, so one job does both there.
+      - uses: open-cli-collective/.github/actions/go-build@v1
+        if: runner.os == 'macOS'
+        with:
+          go-version-file: go.mod
       - uses: open-cli-collective/.github/actions/go-test@v1
         with:
           go-version-file: go.mod

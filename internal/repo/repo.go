@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,7 @@ func Checkout(ctx context.Context, dir, sha, path string) (func(), error) {
 // File is one text file of a commit.
 type File struct{ Path, Text string }
 
-// Docs returns the files of a commit that matches selects. Paths are from the
+// Docs returns the Markdown files of a commit that matches selects. Paths are from the
 // repository's root, even when dir is below it.
 func Docs(ctx context.Context, dir, sha string, specs []string) ([]File, error) {
 	names, err := Git(ctx, dir, "ls-tree", "-r", "-z", "--full-tree", "--name-only", sha)
@@ -62,7 +63,7 @@ func Docs(ctx context.Context, dir, sha string, specs []string) ([]File, error) 
 	}
 	var out []File
 	for _, name := range strings.Split(names, "\x00") {
-		if name == "" || !matches(name, specs) {
+		if !isMarkdown(name) || !matches(name, specs) {
 			continue
 		}
 		text, err := Git(ctx, dir, "show", sha+":"+name)
@@ -73,6 +74,30 @@ func Docs(ctx context.Context, dir, sha string, specs []string) ([]File, error) 
 	}
 	return out, nil
 }
+
+// Outside returns the Markdown files at or below paths that are not in the repository.
+func Outside(paths []string) ([]File, error) {
+	var out []File
+	for _, root := range paths {
+		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !isMarkdown(path) {
+				return err
+			}
+			text, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			out = append(out, File{path, string(text)})
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func isMarkdown(path string) bool { return strings.EqualFold(filepath.Ext(path), ".md") }
 
 // matches reports whether name is one of specs, is below one, or matches one as
 // a glob. A glob without a slash is tried against the file's base name.

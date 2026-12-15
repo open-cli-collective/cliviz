@@ -2,13 +2,18 @@ package report
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"path/filepath"
 	"time"
 
 	"github.com/chromedp/chromedp"
 )
+
+// ErrNoChrome means the images cannot be made here.
+var ErrNoChrome = errors.New("no Chrome was found")
 
 // PNG photographs dir/report.html in both themes, with the installed Chrome.
 func PNG(ctx context.Context, dir string) error {
@@ -24,6 +29,9 @@ func PNG(ctx context.Context, dir string) error {
 		chromedp.EmulateViewport(1080, 100, chromedp.EmulateScale(2)),
 		chromedp.Navigate((&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()),
 	); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			err = ErrNoChrome
+		}
 		return fmt.Errorf("open the card in Chrome (--no-png skips this): %w", err)
 	}
 	for _, theme := range []string{"light", "dark"} {

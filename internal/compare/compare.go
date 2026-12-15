@@ -58,7 +58,7 @@ const (
 	NewlyRefused Outcome = "newly documented, does not exist"
 	New          Outcome = "newly documented, accepted"
 	Unfinished   Outcome = "did not finish with the change"
-	Unknown      Outcome = "did not finish before the change"
+	Unknown      Outcome = "did not finish, not because of the change"
 	NeverWorked  Outcome = "refused, not because of the change"
 )
 
@@ -118,6 +118,10 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 	for _, path := range slices.Sorted(maps.Keys(base.Commands)) {
 		b := base.Commands[path]
 		h, ok := head.Commands[path]
+		if b.Unread || h.Unread {
+			r.Notes = append(r.Notes, fmt.Sprintf("Could not read the help of %q, so its flags were not compared.", r.Tool+" "+path))
+			continue
+		}
 		if !ok {
 			res, err := head.Run(ctx, append(strings.Fields(path), "--help"))
 			if err != nil {
@@ -175,7 +179,7 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(head.Commands)) {
-		if _, ok := base.Commands[path]; !ok && !parent(head.Commands, path) {
+		if _, ok := base.Commands[path]; !ok && !head.Commands[path].Unread && !parent(head.Commands, path) {
 			r.Added = append(r.Added, Change{Path: path, After: head.Commands[path].Usage})
 		}
 	}
@@ -305,10 +309,10 @@ func (r *Report) try(ctx context.Context, s samples.Sample, old bool, base, head
 	}
 	before, after := !Refused(t.Before), !Refused(t.After)
 	switch {
-	case t.After.TimedOut && !t.Before.TimedOut:
+	case t.After.TimedOut && old && !t.Before.TimedOut && before:
 		t.Outcome = Unfinished
-	case t.Before.TimedOut:
-		// What it did before is not known, so neither is what changed.
+	case t.Before.TimedOut, t.After.TimedOut:
+		// Either what it did before is not known, or it is new and may be meant to keep running.
 		t.Outcome = Unknown
 	case !old && after:
 		t.Outcome = New

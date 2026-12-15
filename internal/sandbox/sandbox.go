@@ -23,7 +23,11 @@ const (
 	linuxTools = "/cliviz"
 )
 
-// Box runs commands in isolation. Work is the only directory they can write to.
+// ErrUnavailable means this system has nothing to isolate commands with.
+var ErrUnavailable = errors.New("no isolation is available, so no commands were run")
+
+// Box runs commands in isolation. work holds their homes, and a run can write
+// only to its own.
 type Box struct {
 	work, userHome, wrapper string
 }
@@ -53,14 +57,14 @@ func New(ctx context.Context, work, self string) (*Box, error) {
 	b := &Box{work: work, userHome: userHome}
 	tool := map[string]string{"darwin": "sandbox-exec", "linux": "bwrap"}[runtime.GOOS]
 	if tool == "" {
-		return nil, fmt.Errorf("no isolation is available on %s, so no commands were run; use macOS or Linux", runtime.GOOS)
+		return nil, fmt.Errorf("%w on %s; use macOS or Linux", ErrUnavailable, runtime.GOOS)
 	}
 	if b.wrapper, err = exec.LookPath(tool); err != nil {
 		hint := ""
 		if tool == "bwrap" {
 			hint = "; install the bubblewrap package"
 		}
-		return nil, fmt.Errorf("%s is needed to isolate commands%s: %w", tool, hint, err)
+		return nil, fmt.Errorf("%w: %s was not found%s", ErrUnavailable, tool, hint)
 	}
 	if err := b.prove(ctx, self); err != nil {
 		return nil, fmt.Errorf("could not confirm isolation, so no commands were run: %w", err)
@@ -148,7 +152,19 @@ func (b *Box) Home(from string) (string, error) {
 	if err != nil || from == "" {
 		return home, err
 	}
-	return home, os.CopyFS(home, os.DirFS(from))
+	// A command has had this directory to itself, so it may not be one any more.
+	// Copying through a link would hand the next command the user's files.
+	if info, err := os.Lstat(from); err != nil {
+		return "", err
+	} else if !info.IsDir() {
+		return "", fmt.Errorf("a setup command replaced its home directory with something else")
+	}
+	root, err := os.OpenRoot(from)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	return home, os.CopyFS(home, root.FS())
 }
 
 // Run runs bin with home as its home and working directory. Only env and a
@@ -221,6 +237,7 @@ func (b *Box) profile(home string) string {
 		`(deny file-write*)`,
 		`(deny file-read* file-write* (literal "/dev/tty"))`,
 		fmt.Sprintf(`(allow file-write* (subpath %q) (literal "/dev/null") (literal "/dev/zero") (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))`, home),
+		fmt.Sprintf("(deny file-write-unlink (literal %q))", home),
 	}, "\n")
 }
 

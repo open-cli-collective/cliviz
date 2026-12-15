@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -81,24 +80,18 @@ and an empty home directory; cliviz checks that first and stops when it cannot.`
 }
 
 func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
-	var notes report.Notes
-	if o.notes != "" {
-		data, err := os.ReadFile(o.notes)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(data, &notes); err != nil {
-			return fmt.Errorf("read %s: %w", o.notes, err)
-		}
+	notes, err := report.ReadNotes(o.notes)
+	if err != nil {
+		return err
 	}
 	for _, v := range o.vars {
 		if name, _, ok := strings.Cut(v, "="); !ok || name == "" {
 			return usageError{fmt.Errorf("--env %q is not NAME=VALUE", v)}
 		}
 	}
-	extra, err := outside(o.tool, o.extra)
+	outside, err := repo.Outside(o.extra)
 	if err != nil {
-		return err
+		return fmt.Errorf("read --extra-docs: %w", err)
 	}
 	baseSHA, headSHA, err := repo.Sides(ctx, o.repo, o.base, o.head)
 	if err != nil {
@@ -132,7 +125,9 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("head %.10s: %w", headSHA, err)
 	}
-	base.Samples = append(base.Samples, extra...)
+	for _, d := range outside {
+		base.Samples = append(base.Samples, samples.FromMarkdown(o.tool, d.Text, d.Path)...)
+	}
 	if err := r.Setup(o.setup, baseSetup, headSetup); err != nil {
 		return err
 	}
@@ -198,8 +193,8 @@ func (p preparer) side(ctx context.Context, name, sha string) (s compare.Side, f
 		if err != nil {
 			return "", err
 		}
-		if len(path) == 0 && (res.Exit != 0 || strings.TrimSpace(res.Stdout) == "") {
-			return "", fmt.Errorf("%s --help exited %d: %s", p.tool, res.Exit, compare.Reason(res))
+		if empty := strings.TrimSpace(res.Stdout) == ""; res.TimedOut || empty || len(path) == 0 && res.Exit != 0 {
+			return "", fmt.Errorf("%w: %s --help exited %d: %s", surface.ErrUnread, strings.TrimSpace(p.tool+" "+strings.Join(path, " ")), res.Exit, compare.Reason(res))
 		}
 		return res.Stdout, nil
 	})
@@ -245,26 +240,4 @@ func (p preparer) compile(ctx context.Context, name, sha string) (string, error)
 		return "", fmt.Errorf("nothing was written to $CLIVIZ_OUT: %w", err)
 	}
 	return bin, nil
-}
-
-// outside reads commands from Markdown that is not in the repository.
-func outside(tool string, paths []string) ([]samples.Sample, error) {
-	var out []samples.Sample
-	for _, root := range paths {
-		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || filepath.Ext(path) != ".md" {
-				return err
-			}
-			text, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			out = append(out, samples.FromMarkdown(tool, string(text), path)...)
-			return nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf("read --extra-docs: %w", err)
-		}
-	}
-	return out, nil
 }
