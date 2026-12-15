@@ -31,7 +31,12 @@ func TestHeadline(t *testing.T) {
 	hidden.Hidden = []compare.Change{{Path: "a", Flag: "--old"}}
 	partial := report(compare.Works)
 	partial.Partial = true
+	partialAdded, partialBreak := report(), report(compare.Breaks)
+	partialAdded.Partial, partialBreak.Partial = true, true
+	partialAdded.Added = []compare.Change{{Path: "a", Flag: "--x"}}
 	for want, r := range map[string]*compare.Report{
+		"1 new flag; some commands could not be compared":                                                 partialAdded,
+		"1 of 1 documented command stops working; some commands could not be compared":                    partialBreak,
 		"Some commands could not be compared; every documented command is still accepted":                 partial,
 		"No change to commands or flags; every documented command that finished before is still accepted": report(compare.Works, compare.Unknown),
 		"No change to commands or flags; 1 long-running documented command is refused":                    report(compare.Works, compare.NowRefused),
@@ -160,12 +165,26 @@ func TestEveryOutcomeIsShown(t *testing.T) {
 		if fine := o == compare.Works || o == compare.Output || o == compare.Fixed; claims && !fine {
 			t.Errorf("%q: headline %q", o, v.Headline)
 		}
-		_ = blurb(v, true)
+		listed, known := map[compare.Outcome]bool{
+			compare.Breaks: true, compare.NewlyRefused: true, compare.NowRefused: true, compare.Unfinished: true, compare.Output: true,
+			compare.Works: false, compare.Fixed: false, compare.New: false, compare.Unknown: false, compare.NeverWorked: false,
+		}[o]
+		if text := blurb(v, true); !known || strings.Contains(text, "<details>") != listed || listed && !strings.Contains(text, `tool send "a b"`) {
+			t.Errorf("%q: decide whether the pull request text lists it, got %s", o, text)
+		}
 	}
 }
 
 func TestBlurbWithoutImages(t *testing.T) {
 	if s := blurb(build(report(), Notes{}), false); strings.Contains(s, "card-light.png") || !strings.Contains(s, "**No change to commands or flags**") {
+		t.Errorf("got %s", s)
+	}
+}
+
+func TestBlurbCarriesTheNotes(t *testing.T) {
+	r := report()
+	r.Notes = []string{"Could not tell whether x still works."}
+	if s := blurb(build(r, Notes{}), true); !strings.Contains(s, r.Notes[0]) {
 		t.Errorf("got %s", s)
 	}
 }

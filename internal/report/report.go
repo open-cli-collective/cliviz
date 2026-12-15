@@ -90,6 +90,16 @@ type view struct {
 
 // Headline says the most important thing the change does.
 func Headline(r *compare.Report) string {
+	s := headline(r)
+	if r.Partial && !strings.Contains(strings.ToLower(s), partial) {
+		s += "; " + partial
+	}
+	return s
+}
+
+const partial = "some commands could not be compared"
+
+func headline(r *compare.Report) string {
 	before := r.Count(compare.Works, compare.Output, compare.Breaks)
 	if n := r.Count(compare.Breaks); n > 0 {
 		return fmt.Sprintf("%d of %s %s working", n, plural(before, "documented command"), verb(n, "stops", "stop"))
@@ -122,7 +132,7 @@ func Headline(r *compare.Report) string {
 	if len(parts) == 0 {
 		parts = []string{"no change to commands or flags"}
 		if r.Partial {
-			parts = []string{"some commands could not be compared"}
+			parts = []string{partial}
 		}
 	}
 	s := strings.Join(parts, ", ")
@@ -428,6 +438,9 @@ func blurb(v view, images bool) string {
 		format = "![%s](./card-light.png)\n"
 	}
 	fmt.Fprintf(&b, format, strings.NewReplacer("[", "(", "]", ")", "\n", " ").Replace(v.Headline))
+	for _, n := range v.Notes {
+		b.WriteString("\n" + n + "\n")
+	}
 	const fence = "````"
 	plain := strings.NewReplacer(fence, "", "\n", " ")
 	for _, s := range []struct {

@@ -92,3 +92,16 @@ func TestCheckoutRunsNoHook(t *testing.T) {
 		t.Error("ran a hook from the compared commit")
 	}
 }
+
+func TestOutsideRefusesAPathWithoutMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	text := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(text, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dir, text, filepath.Join(dir, "missing")} {
+		if _, err := Outside([]string{path}); err == nil {
+			t.Errorf("accepted %s", path)
+		}
+	}
+}

@@ -100,7 +100,7 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 	}
 	outside, err := repo.Outside(o.extra)
 	if err != nil {
-		return fmt.Errorf("read --extra-docs: %w", err)
+		return usageError{fmt.Errorf("read --extra-docs: %w", err)}
 	}
 	baseSHA, headSHA, err := repo.Sides(ctx, o.repo, o.base, o.head)
 	if err != nil {

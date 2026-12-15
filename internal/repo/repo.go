@@ -88,6 +88,7 @@ func Docs(ctx context.Context, dir, sha string, specs []string) ([]File, error) 
 func Outside(paths []string) ([]File, error) {
 	var out []File
 	for _, root := range paths {
+		before := len(out)
 		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !isMarkdown(path) {
 				return err
@@ -101,6 +102,9 @@ func Outside(paths []string) ([]File, error) {
 		})
 		if err != nil {
 			return nil, err
+		}
+		if len(out) == before {
+			return nil, fmt.Errorf("%s has no Markdown file", root)
 		}
 	}
 	return out, nil
