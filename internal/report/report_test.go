@@ -29,14 +29,19 @@ func TestHeadline(t *testing.T) {
 	added.Added = []compare.Change{{Path: "new"}, {Path: "a", Flag: "--x"}, {Path: "b", Flag: "--x"}}
 	hidden := report(compare.Works)
 	hidden.Hidden = []compare.Change{{Path: "a", Flag: "--old"}}
+	partial := report(compare.Works)
+	partial.Partial = true
 	for want, r := range map[string]*compare.Report{
-		"No change to commands or flags; 1 newly documented command does not exist":              report(compare.Works, compare.NewlyRefused),
-		"1 hidden flag; every documented command is still accepted":                              hidden,
-		"1 of 2 documented commands stops working":                                               report(compare.Breaks, compare.Works, compare.New),
-		"1 new command, 1 new flag; every documented command is still accepted":                  added,
-		"No change to commands or flags; 1 documented command no longer finishes":                report(compare.Works, compare.Unfinished),
-		"1 documented command with different output; every documented command is still accepted": report(compare.Output),
-		"No change to commands or flags":                                                         report(),
+		"Some commands could not be compared; every documented command is still accepted":                 partial,
+		"No change to commands or flags; every documented command that finished before is still accepted": report(compare.Works, compare.Unknown),
+		"No change to commands or flags; 1 long-running documented command is refused":                    report(compare.Works, compare.NowRefused),
+		"No change to commands or flags; 1 newly documented command does not exist":                       report(compare.Works, compare.NewlyRefused),
+		"1 hidden flag; every documented command is still accepted":                                       hidden,
+		"1 of 2 documented commands stops working":                                                        report(compare.Breaks, compare.Works, compare.New),
+		"1 new command, 1 new flag; every documented command is still accepted":                           added,
+		"No change to commands or flags; 1 documented command no longer finishes":                         report(compare.Works, compare.Unfinished),
+		"1 documented command with different output; every documented command is still accepted":          report(compare.Output),
+		"No change to commands or flags":                                                                  report(),
 	} {
 		if got := Headline(r); got != want {
 			t.Errorf("got %q, want %q", got, want)

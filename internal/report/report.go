@@ -130,10 +130,19 @@ func Headline(r *compare.Report) string {
 	if missing > 0 {
 		s += fmt.Sprintf("; %s %s not exist", plural(missing, "newly documented command"), verb(missing, "does", "do"))
 	}
-	if n := r.Count(compare.Unfinished); n > 0 {
-		s += fmt.Sprintf("; %s no longer %s", plural(n, "documented command"), verb(n, "finishes", "finish"))
-	} else if before > 0 && missing == 0 {
-		s += "; every documented command is still accepted"
+	refused, hung := r.Count(compare.NowRefused), r.Count(compare.Unfinished)
+	if refused > 0 {
+		s += fmt.Sprintf("; %s %s refused", plural(refused, "long-running documented command"), verb(refused, "is", "are"))
+	}
+	if hung > 0 {
+		s += fmt.Sprintf("; %s no longer %s", plural(hung, "documented command"), verb(hung, "finishes", "finish"))
+	}
+	if before > 0 && missing+refused+hung == 0 {
+		which := ""
+		if r.Count(compare.Unknown) > 0 {
+			which = " that finished before"
+		}
+		s += "; every documented command" + which + " is still accepted"
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
 }
@@ -142,10 +151,13 @@ func build(r *compare.Report, notes Notes) view {
 	v := view{Report: r, Decisions: notes.Decisions, Headline: cmp.Or(notes.Headline, Headline(r))}
 	rows := map[string]*row{}
 	var order []*row
-	var fixed, hung []string
+	var fixed, hung, nowRefused []string
 	for _, t := range r.Tries {
 		switch t.Outcome {
 		case compare.New, compare.NewlyRefused, compare.NeverWorked, compare.Unknown:
+			continue
+		case compare.NowRefused:
+			nowRefused = append(nowRefused, Command(r.Tool, t.Args)+": "+clip(compare.Reason(t.After), 140))
 			continue
 		case compare.Unfinished:
 			hung = append(hung, Command(r.Tool, t.Args))
@@ -201,6 +213,7 @@ func build(r *compare.Report, notes Notes) view {
 	none := func(compare.Change) string { return "" }
 	for _, l := range []list{
 		{"Documented by this change, but does not exist", "bad", refused},
+		{"Did not finish before, refused with this change", "bad", nowRefused},
 		{"Did not finish with this change", "bad", hung},
 		{"New", "add", lines(r, r.Added, func(c compare.Change) string {
 			if c.Flag != "" {
@@ -408,6 +421,7 @@ func blurb(v view) string {
 	}{
 		{"Documented commands that stop working", compare.Breaks, true},
 		{"Documented by this change, but does not exist", compare.NewlyRefused, true},
+		{"Documented commands that did not finish before and are refused with this change", compare.NowRefused, true},
 		{"Documented commands that did not finish with this change", compare.Unfinished, false},
 		{"Documented commands whose output differs", compare.Output, false},
 	} {

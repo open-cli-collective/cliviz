@@ -60,6 +60,7 @@ const (
 	NewlyRefused Outcome = "newly documented, does not exist"
 	New          Outcome = "newly documented, accepted"
 	Unfinished   Outcome = "did not finish with the change"
+	NowRefused   Outcome = "did not finish before, refused with the change"
 	Unknown      Outcome = "did not finish, not because of the change"
 	NeverWorked  Outcome = "refused, not because of the change"
 )
@@ -136,6 +137,13 @@ func Reason(r sandbox.Result) string {
 	return first
 }
 
+// unsure notes something that could not be compared, so that the headline does not
+// claim there is no difference.
+func (r *Report) unsure(format string, args ...any) {
+	r.Partial = true
+	r.Notes = append(r.Notes, fmt.Sprintf(format, args...))
+}
+
 // Surface fills in the commands and flags that differ.
 func Surface(ctx context.Context, r *Report, base, head Side) error {
 	for _, path := range slices.Sorted(maps.Keys(base.Commands)) {
@@ -145,8 +153,7 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 			continue
 		}
 		if b.Unread || h.Unread {
-			r.Partial = true
-			r.Notes = append(r.Notes, fmt.Sprintf("Could not read the help of %q, so it was not compared.", r.Tool+" "+path))
+			r.unsure("Could not read the help of %q, so it was not compared.", r.Tool+" "+path)
 			continue
 		}
 		if !ok {
@@ -159,7 +166,7 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 				continue
 			}
 			if res.TimedOut {
-				r.Notes = append(r.Notes, fmt.Sprintf("Could not tell whether %q still works: its help did not finish.", r.Tool+" "+path))
+				r.unsure("Could not tell whether %q still works: its help did not finish.", r.Tool+" "+path)
 				continue
 			}
 			if res.Exit == 0 && surface.Names(res.Stdout, r.Tool, path) {
@@ -190,7 +197,7 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 				return err
 			}
 			if !finished {
-				r.Notes = append(r.Notes, fmt.Sprintf("Could not tell whether %q still works: its help did not finish.", strings.TrimSpace(r.Tool+" "+path)+" "+name))
+				r.unsure("Could not tell whether %q still works: its help did not finish.", strings.TrimSpace(r.Tool+" "+path)+" "+name)
 				continue
 			}
 			if known {
@@ -210,8 +217,7 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 			continue
 		}
 		if head.Commands[path].Unread {
-			r.Partial = true
-			r.Notes = append(r.Notes, fmt.Sprintf("%q is listed with this change, but its help could not be read.", r.Tool+" "+path))
+			r.unsure("%q is listed with this change, but its help could not be read.", r.Tool+" "+path)
 			continue
 		}
 		r.Added = append(r.Added, Change{Path: path, After: head.Commands[path].Usage})
@@ -359,8 +365,10 @@ func (r *Report) try(ctx context.Context, s samples.Sample, old bool, base, head
 	switch {
 	case t.After.TimedOut && old && !t.Before.TimedOut && before:
 		t.Outcome = Unfinished
-	case t.Before.TimedOut, t.After.TimedOut:
-		// Either what it did before is not known, or it is new and may be meant to keep running.
+	case t.Before.TimedOut && old && !after:
+		t.Outcome = NowRefused
+	case old && (t.Before.TimedOut || t.After.TimedOut):
+		// What it did before is not known, or it was refused then and may be meant to keep running.
 		t.Outcome = Unknown
 	case !old && after:
 		t.Outcome = New

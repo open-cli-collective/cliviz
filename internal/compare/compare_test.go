@@ -60,8 +60,8 @@ func side(answers map[string]sandbox.Result, documented ...string) Side {
 
 func TestTryTimeouts(t *testing.T) {
 	hung := sandbox.Result{Exit: -1, TimedOut: true}
-	base := side(map[string]sandbox.Result{"slow": hung, "both": hung, "serve": failed("unknown command"), "later": failed("unknown command")}, "hangs", "slow", "both", "later")
-	head := side(map[string]sandbox.Result{"hangs": hung, "both": hung, "serve": hung, "later": hung}, "serve")
+	base := side(map[string]sandbox.Result{"slow": hung, "both": hung, "serve": failed("unknown command"), "later": failed("unknown command"), "profile": hung}, "hangs", "slow", "both", "later", "profile")
+	head := side(map[string]sandbox.Result{"hangs": hung, "both": hung, "serve": hung, "later": hung, "profile": failed("required flag(s) \"profile\" not set")}, "serve")
 	r := &Report{Tool: "tool"}
 	if err := r.Try(context.Background(), base, head, 2); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestTryTimeouts(t *testing.T) {
 	for _, try := range r.Tries {
 		got[try.Args[0]] = try.Outcome
 	}
-	if got["hangs"] != Unfinished || got["slow"] != Unknown || got["both"] != Unknown || got["serve"] != Unknown || got["later"] != Unknown {
+	if got["hangs"] != Unfinished || got["slow"] != Unknown || got["both"] != Unknown || got["serve"] != New || got["profile"] != NowRefused || got["later"] != Unknown {
 		t.Errorf("got %v", got)
 	}
 }
@@ -85,7 +85,7 @@ func TestSurfaceDoesNotGuessWhenHelpHangs(t *testing.T) {
 	if err := Surface(context.Background(), r, base, head); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Removed)+len(r.Hidden) != 0 || len(r.Notes) != 2 {
+	if len(r.Removed)+len(r.Hidden) != 0 || len(r.Notes) != 2 || !r.Partial {
 		t.Errorf("removed %v, hidden %v, notes %q", r.Removed, r.Hidden, r.Notes)
 	}
 }

@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -23,3 +24,13 @@ func killGroup(cmd *exec.Cmd) {
 }
 
 func canSignal(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
+func opensTerminal(name string) bool {
+	for _, mode := range []int{os.O_RDONLY, os.O_WRONLY} {
+		if f, err := os.OpenFile(name, mode|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = f.Close()
+			return true
+		}
+	}
+	return false
+}

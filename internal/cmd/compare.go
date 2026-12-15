@@ -245,9 +245,9 @@ func (p preparer) compile(ctx context.Context, name, sha string) (string, error)
 		return "", err
 	}
 	bin := filepath.Join(dir, p.tool)
-	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/"+p.tool)
+	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/"+p.tool) //nolint:forbidigo // the build is documented as not isolated
 	if p.build != "" {
-		build = exec.CommandContext(ctx, "sh", "-c", p.build)
+		build = exec.CommandContext(ctx, "sh", "-c", p.build) //nolint:forbidigo // as above
 	}
 	build.Dir, build.Stdout, build.Stderr = tree, p.log, p.log
 	build.Env = append(os.Environ(), "CLIVIZ_OUT="+bin)

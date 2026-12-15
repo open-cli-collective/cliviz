@@ -9,6 +9,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -159,12 +160,19 @@ func TestRunHasNoTerminal(t *testing.T) {
 	}
 	_ = tty.Close()
 	var said strings.Builder
-	if Probe([]string{probeArg, "127.0.0.1:1", "/nonexistent", "HOME=/nonexistent", "0x"}, &said); !strings.Contains(said.String(), "terminal is reachable") {
+	if Probe([]string{probeArg, "127.0.0.1:1", "/nonexistent", "HOME=/nonexistent", "0x", "none"}, &said); !strings.Contains(said.String(), "terminal is reachable") {
 		t.Errorf("the probe did not notice the terminal: %s", said.String())
 	}
 	b, _ := newBox(t)
-	if r, _ := shell(t, b, "echo typed > /dev/tty", time.Minute); r.Exit == 0 {
-		t.Errorf("opened the terminal: %+v", r)
+	name, err := exec.Command("/bin/ps", "-o", "tty=", "-p", strconv.Itoa(os.Getpid())).Output()
+	device := "/dev/" + strings.TrimSpace(string(name))
+	if err != nil || !opensTerminal(device) {
+		t.Fatalf("%s does not open outside the box, so this test shows nothing: %v", device, err)
+	}
+	for _, script := range []string{"echo typed > /dev/tty", "echo typed > " + device, ": < " + device} {
+		if r, _ := shell(t, b, script, time.Minute); r.Exit == 0 {
+			t.Errorf("%s opened the terminal: %+v", script, r)
+		}
 	}
 }
 

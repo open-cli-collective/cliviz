@@ -22,6 +22,7 @@ import (
 
 const (
 	probeArg   = "__sandbox-probe"
+	probeKey   = "cliviz-probe"
 	outputCap  = 1 << 20
 	linuxHome  = "/home/cliviz"
 	linuxTools = "/cliviz"
@@ -34,6 +35,7 @@ var ErrUnavailable = errors.New("no isolation is available, so no commands were 
 // only to its own.
 type Box struct {
 	work, userHome, wrapper string
+	plantKey                bool // give the caller's keyring a key for the probe to look for
 }
 
 // Result is what one run printed and how it ended.
@@ -113,7 +115,9 @@ func (b *Box) prove(ctx context.Context, self string) error {
 		return err
 	}
 	defer os.RemoveAll(home)
-	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), strings.Join(homes, string(os.PathListSeparator)), "HOME=" + os.Getenv("HOME"), strconv.Itoa(os.Getpid())}, nil, 20*time.Second)
+	b.plantKey = true
+	defer func() { b.plantKey = false }()
+	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), strings.Join(homes, string(os.PathListSeparator)), "HOME=" + os.Getenv("HOME"), strconv.Itoa(os.Getpid()), probeKey}, nil, 20*time.Second)
 	if err != nil {
 		return err
 	}
@@ -123,9 +127,39 @@ func (b *Box) prove(ctx context.Context, self string) error {
 	return nil
 }
 
+// runApart runs cmd from a thread of its own, which the command's keyring comes
+// from. The thread must outlive the command, because bubblewrap stops when it ends.
+func (b *Box) runApart(cmd *exec.Cmd) error {
+	done := make(chan error)
+	go func() {
+		runtime.LockOSThread()
+		if err := emptyKeyring(b.plantKey); err != nil {
+			done <- err
+			return
+		}
+		done <- cmd.Run()
+	}()
+	return <-done
+}
+
+// reachesTerminal reports whether any terminal on the system can be opened.
+func reachesTerminal() bool {
+	names := []string{"/dev/tty"}
+	for _, pattern := range []string{"/dev/ttys*", "/dev/pts/[0-9]*"} {
+		more, _ := filepath.Glob(pattern)
+		names = append(names, more...)
+	}
+	for _, name := range names {
+		if opensTerminal(name) {
+			return true
+		}
+	}
+	return false
+}
+
 // Probe runs inside the box when args ask for it. It reports handled=false otherwise.
 func Probe(args []string, out io.Writer) (code int, handled bool) {
-	if len(args) != 5 || args[0] != probeArg {
+	if len(args) != 6 || args[0] != probeArg {
 		return 0, false
 	}
 	var open []string
@@ -139,9 +173,11 @@ func Probe(args []string, out io.Writer) (code int, handled bool) {
 			break
 		}
 	}
-	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
-		_ = tty.Close()
+	if reachesTerminal() {
 		open = append(open, "the user's terminal is reachable")
+	}
+	if hasKey(args[5]) {
+		open = append(open, "the caller's keyring is readable")
 	}
 	if callerEnvironment(args[3]) {
 		open = append(open, "the caller's environment is readable")
@@ -206,7 +242,7 @@ func (b *Box) Run(ctx context.Context, bin, home string, args, env []string, tim
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = 2 * time.Second
 	ownGroup(cmd)
-	err := cmd.Run()
+	err := b.runApart(cmd)
 	killGroup(cmd)
 	// What a command prints is shown to people later, so it may not drive their terminal.
 	tidy := func(s string) string {
@@ -216,6 +252,9 @@ func (b *Box) Run(ctx context.Context, bin, home string, args, env []string, tim
 			}
 			return r
 		}, strings.ReplaceAll(s, inside, "~"))
+	}
+	if cmd.ProcessState == nil {
+		return Result{}, err
 	}
 	r := Result{Exit: cmd.ProcessState.ExitCode(), Stdout: tidy(stdout.String()), Stderr: tidy(stderr.String())}
 	var exit *exec.ExitError
@@ -277,11 +316,14 @@ func (b *Box) profile(home string) string {
 		// This one turns user ids into names.
 		`(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))`,
 		"(allow file-read-metadata)",
-		"(allow file-read* " + q("literal", "/") + " " + q("subpath", "/bin", "/sbin", "/usr", "/System", "/Library/Apple", "/private/etc",
-			"/private/var/db/dyld", "/private/var/db/timezone", "/dev", "/opt/homebrew/Cellar", "/opt/homebrew/lib", "/opt/homebrew/opt", b.work) + ")",
+		"(allow file-read* " + q("literal", "/") + " " + q("subpath", "/bin", "/sbin", "/usr/bin", "/usr/lib", "/usr/libexec", "/usr/sbin", "/usr/share",
+			"/System", "/Library/Apple", "/private/etc", "/private/var/db/dyld", "/private/var/db/timezone",
+			// Homebrew's libraries, without its settings and data.
+			"/opt/homebrew/Cellar", "/opt/homebrew/lib", "/opt/homebrew/opt", "/usr/local/Cellar", "/usr/local/lib", "/usr/local/opt", b.work) + ")",
+		// Only these devices: the user's terminals are in /dev too.
+		"(allow file-read* " + q("subpath", "/dev/fd") + " " + q("literal", "/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/stdin", "/dev/stdout", "/dev/stderr") + ")",
 		"(allow file-write* " + q("subpath", home, "/dev/fd") + " " + q("literal", "/dev/null", "/dev/zero") + ")",
 		"(deny file-write-unlink " + q("literal", home) + ")",
-		"(deny file-read* file-write* " + q("literal", "/dev/tty") + ")",
 	}, "\n")
 }
 

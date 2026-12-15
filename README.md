@@ -49,6 +49,7 @@ Options for tools that need more:
 | `--env NAME=VALUE` | the tool needs a setting, for example to run without a keychain |
 | `--docs guide` | commands are documented elsewhere in the repository. It replaces the default `README.md`, `docs` and `skills`, so repeat the ones you still want |
 | `--extra-docs ../other/docs` | commands are also documented outside the repository |
+| `--timeout 30s` | some commands are slow |
 | `--notes notes.json` | you want your own headline, or questions for the reviewer, on the card |
 
 A notes file looks like this:
@@ -62,9 +63,9 @@ A notes file looks like this:
 
 ## What it checks
 
-- **Documented commands.** Commands come from the tool's `--help` output and from Markdown code. One counts as rejected when the tool exits with code 2 or prints a message that argument parsers use, such as `unknown flag`, and as accepted otherwise. A command that both builds reject is left off the card and kept in `diff.json`. When that is because the tool is not configured, use `--setup` or `--env`. The exception is a command that the change newly documents and the tool says does not exist, which the card lists as a mistake in the documentation. With no network or account most commands then fail, and that is expected: cliviz tells you a command is still understood, not that it still does the right thing.
+- **Documented commands.** Commands come from the tool's `--help` output and from Markdown code. One counts as rejected when the tool exits with code 2, or fails with a message that argument parsers use, such as `unknown flag`. Otherwise it counts as accepted. A command that both builds reject is left off the card and kept in `diff.json`. When that is because the tool is not configured, use `--setup` or `--env`. The exception is a command that the change newly documents and the tool says does not exist, which the card lists as a mistake in the documentation. With no network or account most commands then fail, and that is expected: cliviz tells you a command is still understood, not that it still does the right thing.
 - **Output.** When both builds accept a command and print something different, `blurb.md` lists it, and the card shows the first line that differs unless other commands stop working. A command whose output changes from run to run is left out.
-- **Commands that hang.** One that finished before and no longer does is listed. One that did not finish before is left out.
+- **Commands that hang.** A command may run for 10 seconds, or for `--timeout`. One that finished within that before and no longer does is listed. One that did not finish before is listed only when it is now rejected.
 - **Commands and flags.** Read from `--help`. One that is gone from the help but still works is listed as hidden, not removed.
 
 It reads the help layout that [Cobra](https://github.com/spf13/cobra) prints. Other layouts may be read only in part.
