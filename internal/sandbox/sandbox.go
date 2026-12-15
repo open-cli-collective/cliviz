@@ -22,7 +22,6 @@ import (
 
 const (
 	probeArg   = "__sandbox-probe"
-	probeKey   = "cliviz-probe"
 	outputCap  = 1 << 20
 	linuxHome  = "/home/cliviz"
 	linuxTools = "/cliviz"
@@ -35,7 +34,6 @@ var ErrUnavailable = errors.New("no isolation is available, so no commands were 
 // only to its own.
 type Box struct {
 	work, userHome, wrapper string
-	plantKey                bool // give the caller's keyring a key for the probe to look for
 }
 
 // Result is what one run printed and how it ended.
@@ -115,9 +113,7 @@ func (b *Box) prove(ctx context.Context, self string) error {
 		return err
 	}
 	defer os.RemoveAll(home)
-	b.plantKey = true
-	defer func() { b.plantKey = false }()
-	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), strings.Join(homes, string(os.PathListSeparator)), "HOME=" + os.Getenv("HOME"), strconv.Itoa(os.Getpid()), probeKey}, nil, 20*time.Second)
+	r, err := b.Run(ctx, bin, home, []string{probeArg, l.Addr().String(), strings.Join(homes, string(os.PathListSeparator)), "HOME=" + os.Getenv("HOME"), strconv.Itoa(os.Getpid())}, nil, 20*time.Second)
 	if err != nil {
 		return err
 	}
@@ -125,21 +121,6 @@ func (b *Box) prove(ctx context.Context, self string) error {
 		return fmt.Errorf("probe exited %d: %s", r.Exit, strings.TrimSpace(r.Stdout+" "+r.Stderr))
 	}
 	return nil
-}
-
-// runApart runs cmd from a thread of its own, which the command's keyring comes
-// from. The thread must outlive the command, because bubblewrap stops when it ends.
-func (b *Box) runApart(cmd *exec.Cmd) error {
-	done := make(chan error)
-	go func() {
-		runtime.LockOSThread()
-		if err := emptyKeyring(b.plantKey); err != nil {
-			done <- err
-			return
-		}
-		done <- cmd.Run()
-	}()
-	return <-done
 }
 
 // reachesTerminal reports whether any terminal on the system can be opened.
@@ -159,7 +140,7 @@ func reachesTerminal() bool {
 
 // Probe runs inside the box when args ask for it. It reports handled=false otherwise.
 func Probe(args []string, out io.Writer) (code int, handled bool) {
-	if len(args) != 6 || args[0] != probeArg {
+	if len(args) != 5 || args[0] != probeArg {
 		return 0, false
 	}
 	var open []string
@@ -176,8 +157,8 @@ func Probe(args []string, out io.Writer) (code int, handled bool) {
 	if reachesTerminal() {
 		open = append(open, "the user's terminal is reachable")
 	}
-	if hasKey(args[5]) {
-		open = append(open, "the caller's keyring is readable")
+	if reachesKeyrings() {
+		open = append(open, "the kernel's keyrings are reachable")
 	}
 	if callerEnvironment(args[3]) {
 		open = append(open, "the caller's environment is readable")
@@ -242,7 +223,12 @@ func (b *Box) Run(ctx context.Context, bin, home string, args, env []string, tim
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = 2 * time.Second
 	ownGroup(cmd)
-	err := b.runApart(cmd)
+	done, err := filterCalls(cmd)
+	if err != nil {
+		return Result{}, err
+	}
+	err = cmd.Run()
+	done()
 	killGroup(cmd)
 	// What a command prints is shown to people later, so it may not drive their terminal.
 	tidy := func(s string) string {
@@ -274,8 +260,8 @@ func (b *Box) wrap(bin, home string, args []string) []string {
 	if runtime.GOOS == "linux" {
 		name := filepath.Base(bin)
 		w := []string{
-			"--unshare-all", "--die-with-parent", "--new-session",
-			"--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+			"--unshare-all", "--seccomp", filterFD, "--die-with-parent", "--new-session",
+			"--ro-bind", "/usr", "/usr", "--proc", "/proc", "--ro-bind", "/dev/null", "/proc/keys", "--dev", "/dev", "--tmpfs", "/tmp",
 			"--bind", home, linuxHome, "--ro-bind", bin, linuxTools + "/" + name, "--chdir", linuxHome,
 		}
 		for _, dir := range []string{"/bin", "/sbin", "/lib", "/lib64"} {

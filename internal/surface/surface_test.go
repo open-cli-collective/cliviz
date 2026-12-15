@@ -77,3 +77,13 @@ func TestWalkKeepsACommandWhoseHelpIsMissing(t *testing.T) {
 		t.Errorf("%v, %+v", err, got)
 	}
 }
+
+func TestParseReadsOtherCobraLayouts(t *testing.T) {
+	c, children := parse("A tool.\n\nBasic Commands (Beginner):\n  create   Make one\n\nMore:\n  hidden-away   Not in a list we know\n\nFlags:\n      --set key=value pairs   Set it\n  -q                          Say less\n")
+	if !slices.Equal(children, []string{"create"}) || c.Flags["--set"].Type != "key=value pairs" {
+		t.Errorf("children %q, flags %+v", children, c.Flags)
+	}
+	if len(c.Odd) != 2 || !strings.HasPrefix(c.Odd[0], "hidden-away") || !strings.HasPrefix(c.Odd[1], "-q") {
+		t.Errorf("odd lines %q", c.Odd)
+	}
+}

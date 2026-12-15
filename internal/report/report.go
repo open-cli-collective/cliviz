@@ -151,7 +151,7 @@ func build(r *compare.Report, notes Notes) view {
 	v := view{Report: r, Decisions: notes.Decisions, Headline: cmp.Or(notes.Headline, Headline(r))}
 	rows := map[string]*row{}
 	var order []*row
-	var fixed, hung, nowRefused []string
+	var fixed, hung, nowRefused, unsorted []string
 	for _, t := range r.Tries {
 		switch t.Outcome {
 		case compare.New, compare.NewlyRefused, compare.NeverWorked, compare.Unknown:
@@ -162,8 +162,12 @@ func build(r *compare.Report, notes Notes) view {
 		case compare.Unfinished:
 			hung = append(hung, Command(r.Tool, t.Args))
 			continue
+		case compare.Works, compare.Output, compare.Breaks:
 		case compare.Fixed:
 			fixed = append(fixed, Command(r.Tool, t.Args))
+		default:
+			unsorted = append(unsorted, Command(r.Tool, t.Args)+": "+string(t.Outcome))
+			continue
 		}
 		g := rows[t.Group]
 		if g == nil {
@@ -171,8 +175,14 @@ func build(r *compare.Report, notes Notes) view {
 			rows[t.Group] = g
 			order = append(order, g)
 		}
-		into := map[compare.Outcome]*[]struct{}{compare.Breaks: &g.Lost, compare.Fixed: &g.Gained, compare.Output: &g.Same, compare.Works: &g.Same}[t.Outcome]
-		*into = append(*into, struct{}{})
+		switch t.Outcome {
+		case compare.Breaks:
+			g.Lost = append(g.Lost, struct{}{})
+		case compare.Fixed:
+			g.Gained = append(g.Gained, struct{}{})
+		default:
+			g.Same = append(g.Same, struct{}{})
+		}
 		if t.Outcome != compare.Fixed {
 			v.AcceptedBefore++
 		}
@@ -226,6 +236,7 @@ func build(r *compare.Report, notes Notes) view {
 		{"Changed", "edit", lines(r, r.Changed, func(c compare.Change) string { return ": " + c.Before + " → " + c.After })},
 		{"Still works, no longer in help", "edit", lines(r, r.Hidden, none)},
 		{"Documented, and starts working", "add", fixed},
+		{"Not sorted", "bad", unsorted}, // an outcome this package does not know
 	} {
 		if n := len(l.Lines); n > listed {
 			l.Lines = append(l.Lines[:listed:listed], fmt.Sprintf("and %d more", n-listed))
@@ -361,8 +372,9 @@ func plural(n int, noun string) string {
 	return fmt.Sprintf("%d %s", n, verb(n, noun, noun+"s"))
 }
 
-// Write puts report.html, diff.json and blurb.md in dir.
-func Write(dir string, r *compare.Report, notes Notes) error {
+// Write puts report.html, diff.json and blurb.md in dir. images says whether PNG
+// will add the card's images, which blurb.md shows.
+func Write(dir string, r *compare.Report, notes Notes, images bool) error {
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%s is a link, so the card was not written; name another directory with --out", dir)
 	}
@@ -384,7 +396,7 @@ func Write(dir string, r *compare.Report, notes Notes) error {
 	if err != nil {
 		return err
 	}
-	for name, body := range map[string][]byte{"report.html": html.Bytes(), "diff.json": append(data, '\n'), "blurb.md": []byte(blurb(v))} {
+	for name, body := range map[string][]byte{"report.html": html.Bytes(), "diff.json": append(data, '\n'), "blurb.md": []byte(blurb(v, images))} {
 		if err := replace(dir, name, body); err != nil {
 			return err
 		}
@@ -409,9 +421,13 @@ func replace(dir, name string, body []byte) error {
 }
 
 // blurb is the text to put in a pull request, with the card as an image.
-func blurb(v view) string {
+func blurb(v view, images bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "![%s](./card-light.png)\n", strings.NewReplacer("[", "(", "]", ")", "\n", " ").Replace(v.Headline))
+	format := "**%s**\n"
+	if images {
+		format = "![%s](./card-light.png)\n"
+	}
+	fmt.Fprintf(&b, format, strings.NewReplacer("[", "(", "]", ")", "\n", " ").Replace(v.Headline))
 	const fence = "````"
 	plain := strings.NewReplacer(fence, "", "\n", " ")
 	for _, s := range []struct {

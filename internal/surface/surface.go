@@ -24,6 +24,9 @@ type Command struct {
 	Help  string          `json:"-"`
 	// Unread is set when the command is listed but its help could not be read.
 	Unread bool `json:"unread,omitempty"`
+	// Odd holds the lines that look like a command or a flag but could not be
+	// read as one.
+	Odd []string `json:"odd,omitempty"`
 }
 
 const maxDepth = 8
@@ -33,7 +36,10 @@ var ErrUnread = errors.New("no help to read")
 
 var (
 	header    = regexp.MustCompile(`^(\S.*):\s*$`)
-	flagLine  = regexp.MustCompile(`^\s+(?:(-\w), )?(--[\w][\w.-]*)(?:[ =](\S+))?(?:\s{2,}.*)?$`)
+	flagLine  = regexp.MustCompile(`^\s+(?:(-\w), )?(--[\w][\w.-]*)(?:[ =](\S+(?: \S+)*))?(?:\s{2,}.*)?$`)
+	flagStart = regexp.MustCompile(`^ {1,6}-`)
+	listLine  = regexp.MustCompile(`^ {2,4}[a-z0-9][\w:-]*\*? {2,}\S`)
+	commands  = regexp.MustCompile(`\bcommands\b`)
 	childLine = regexp.MustCompile(`^\s{2,4}([a-z0-9][\w:-]*)\*?(?:, \S+)*(?:\s{2,}.*)?$`)
 )
 
@@ -93,14 +99,20 @@ func parse(help string) (Command, []string) {
 			if c.Usage == "" {
 				c.Usage = strings.TrimSpace(line)
 			}
-		case strings.HasSuffix(section, "commands"):
+		case commands.MatchString(section):
 			if m := childLine.FindStringSubmatch(line); m != nil {
 				children = append(children, m[1])
 			}
 		case strings.HasSuffix(section, "flags"), strings.HasSuffix(section, "options"):
-			if m := flagLine.FindStringSubmatch(line); m != nil && m[2] != "--help" {
+			m := flagLine.FindStringSubmatch(line)
+			switch {
+			case m != nil && m[2] != "--help":
 				c.Flags[m[2]] = Flag{Name: m[2], Short: m[1], Type: m[3], Global: strings.HasPrefix(section, "global")}
+			case m == nil && flagStart.MatchString(line):
+				c.Odd = append(c.Odd, strings.TrimSpace(line))
 			}
+		case listLine.MatchString(line):
+			c.Odd = append(c.Odd, strings.TrimSpace(line))
 		}
 	}
 	return c, children

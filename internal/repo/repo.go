@@ -11,9 +11,10 @@ import (
 	"strings"
 )
 
-// Git runs git in dir and returns its standard output.
+// Git runs git in dir and returns its standard output. Hooks stay off: they can
+// come from the repository, and so from the change being compared.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.hooksPath=" + os.DevNull}, args...)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

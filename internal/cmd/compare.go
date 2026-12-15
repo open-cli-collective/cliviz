@@ -156,7 +156,7 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 	if err := r.Try(ctx, base, head, runtime.NumCPU()); err != nil {
 		return err
 	}
-	if err := report.Write(o.out, r, notes); err != nil {
+	if err := report.Write(o.out, r, notes, !o.noPNG); err != nil {
 		return err
 	}
 	if !o.noPNG {

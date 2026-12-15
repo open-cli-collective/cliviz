@@ -68,7 +68,7 @@ A notes file looks like this:
 - **Commands that hang.** A command may run for 10 seconds, or for `--timeout`. One that finished within that before and no longer does is listed. One that did not finish before is listed only when it is now rejected.
 - **Commands and flags.** Read from `--help`. One that is gone from the help but still works is listed as hidden, not removed.
 
-It reads the help layout that [Cobra](https://github.com/spf13/cobra) prints. Other layouts may be read only in part.
+It reads the help layout that [Cobra](https://github.com/spf13/cobra) prints. When help changes in a part it cannot read, the card says so.
 
 ## Isolation
 

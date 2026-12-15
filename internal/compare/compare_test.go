@@ -169,3 +169,13 @@ func TestFailureAndHelp(t *testing.T) {
 		t.Error("help is read wrongly")
 	}
 }
+
+func TestSurfaceNotesALayoutItCannotRead(t *testing.T) {
+	base, head := side(nil), side(nil)
+	base.Commands = map[string]surface.Command{"": {Odd: []string{"gone  Was here"}}, "same": {Path: "same", Odd: []string{"0  fine"}}}
+	head.Commands = map[string]surface.Command{"": {}, "same": {Path: "same", Odd: []string{"0  fine"}}}
+	r := &Report{Tool: "tool"}
+	if err := Surface(context.Background(), r, base, head); err != nil || len(r.Notes) != 1 || !r.Partial {
+		t.Errorf("%v, %q", err, r.Notes)
+	}
+}

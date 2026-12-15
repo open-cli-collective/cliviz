@@ -51,7 +51,7 @@ func TestHeadline(t *testing.T) {
 
 func TestWriteEscapesWhatTheToolPrints(t *testing.T) {
 	dir := t.TempDir()
-	if err := Write(dir, report(compare.Breaks), Notes{Decisions: []Decision{{Title: "break now?", Body: "Scripts must change."}}}); err != nil {
+	if err := Write(dir, report(compare.Breaks), Notes{Decisions: []Decision{{Title: "break now?", Body: "Scripts must change."}}}, true); err != nil {
 		t.Fatal(err)
 	}
 	html, err := os.ReadFile(filepath.Join(dir, "report.html"))
@@ -69,7 +69,7 @@ func TestWriteRemovesEarlierImages(t *testing.T) {
 	if err := os.WriteFile(old, []byte("earlier"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Write(dir, report(), Notes{}); err != nil {
+	if err := Write(dir, report(), Notes{}, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(old); err == nil {
@@ -94,7 +94,7 @@ func TestWriteDoesNotFollowLinks(t *testing.T) {
 	if err := os.Symlink(victim, filepath.Join(out, "diff.json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Write(out, report(), Notes{}); err != nil {
+	if err := Write(out, report(), Notes{}, true); err != nil {
 		t.Fatal(err)
 	}
 	if text, _ := os.ReadFile(victim); string(text) != "mine" {
@@ -103,14 +103,14 @@ func TestWriteDoesNotFollowLinks(t *testing.T) {
 	if err := os.Symlink(out, filepath.Join(dir, "linked")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Write(filepath.Join(dir, "linked"), report(), Notes{}); err == nil {
+	if err := Write(filepath.Join(dir, "linked"), report(), Notes{}, true); err == nil {
 		t.Error("wrote into a linked directory")
 	}
 }
 
 func TestPNG(t *testing.T) {
 	dir := t.TempDir()
-	if err := Write(dir, report(compare.Breaks), Notes{}); err != nil {
+	if err := Write(dir, report(compare.Breaks), Notes{}, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := PNG(context.Background(), dir); err != nil {
@@ -145,5 +145,27 @@ func TestReadNotes(t *testing.T) {
 		if _, err := ReadNotes(path); (err == nil) != ok {
 			t.Errorf("%s: %v", text, err)
 		}
+	}
+}
+
+func TestEveryOutcomeIsShown(t *testing.T) {
+	for _, o := range compare.Outcomes {
+		v := build(report(o), Notes{})
+		for _, l := range v.Lists {
+			if l.Title == "Not sorted" {
+				t.Errorf("%q has no place on the card", o)
+			}
+		}
+		claims := strings.Contains(v.Headline, "every documented command is still accepted")
+		if fine := o == compare.Works || o == compare.Output || o == compare.Fixed; claims && !fine {
+			t.Errorf("%q: headline %q", o, v.Headline)
+		}
+		_ = blurb(v, true)
+	}
+}
+
+func TestBlurbWithoutImages(t *testing.T) {
+	if s := blurb(build(report(), Notes{}), false); strings.Contains(s, "card-light.png") || !strings.Contains(s, "**No change to commands or flags**") {
+		t.Errorf("got %s", s)
 	}
 }

@@ -160,7 +160,7 @@ func TestRunHasNoTerminal(t *testing.T) {
 	}
 	_ = tty.Close()
 	var said strings.Builder
-	if Probe([]string{probeArg, "127.0.0.1:1", "/nonexistent", "HOME=/nonexistent", "0x", "none"}, &said); !strings.Contains(said.String(), "terminal is reachable") {
+	if Probe([]string{probeArg, "127.0.0.1:1", "/nonexistent", "HOME=/nonexistent", "0x"}, &said); !strings.Contains(said.String(), "terminal is reachable") {
 		t.Errorf("the probe did not notice the terminal: %s", said.String())
 	}
 	b, _ := newBox(t)
@@ -265,23 +265,27 @@ func TestRunCannotSignalOtherProcesses(t *testing.T) {
 	}
 }
 
-// Sharing the process namespace puts the caller's processes in reach.
-func TestProbeRefusesASharedProcessNamespace(t *testing.T) {
+// The probe must notice when bubblewrap is started with less than it needs.
+func TestProbeRefusesAWeakerBubblewrap(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux only")
 	}
-	b, _ := newBox(t)
-	real := b.wrapper
-	b.wrapper = filepath.Join(b.work, "shared-pids")
-	script := "#!/bin/bash\nshift\nexec '" + real + "' --unshare-user --unshare-net --unshare-ipc --unshare-uts \"$@\"\n"
-	if err := os.WriteFile(b.wrapper, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := b.prove(context.Background(), self); err == nil || !strings.Contains(err.Error(), "can be signaled") {
-		t.Errorf("got %v", err)
+	for want, change := range map[string]string{
+		"can be signaled":        `shift; set -- --unshare-user --unshare-net --unshare-ipc --unshare-uts "$@"`, // no --unshare-all
+		"keyrings are reachable": `shift 3; set -- --unshare-all "$@"`,                                          // no --seccomp 3
+	} {
+		b, _ := newBox(t)
+		real := b.wrapper
+		b.wrapper = filepath.Join(b.work, "weaker")
+		if err := os.WriteFile(b.wrapper, []byte("#!/bin/bash\n"+change+"\nexec '"+real+"' \"$@\"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.prove(context.Background(), self); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want %q", err, want)
+		}
 	}
 }

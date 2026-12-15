@@ -65,6 +65,9 @@ const (
 	NeverWorked  Outcome = "refused, not because of the change"
 )
 
+// Outcomes lists every outcome.
+var Outcomes = []Outcome{Works, Output, Breaks, Fixed, NewlyRefused, New, Unfinished, NowRefused, Unknown, NeverWorked}
+
 // Try is one documented command run on both builds.
 type Try struct {
 	samples.Sample
@@ -175,6 +178,9 @@ func Surface(ctx context.Context, r *Report, base, head Side) error {
 				r.Removed = append(r.Removed, c)
 			}
 			continue
+		}
+		if !slices.Equal(b.Odd, h.Odd) {
+			r.unsure("Part of the help of %q changed in a layout that cliviz does not read.", strings.TrimSpace(r.Tool+" "+path))
 		}
 		if before, after := args(b.Usage), args(h.Usage); before != after {
 			r.Changed = append(r.Changed, Change{Path: path, Before: before, After: after})

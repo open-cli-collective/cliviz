@@ -20,6 +20,6 @@
 - The macOS profile denies by default. Allow something new only when a CLI cannot run without it, and say why in a comment.
 - `sandbox.New` fails when it cannot prove isolation. Do not add a way to continue without it.
 - A command is refused only when the tool rejects the command line: exit code 2, or another failure with a message that `absent` or `refusal` in `internal/compare` matches. `absent` holds the messages that mean a command or flag does not exist. Add a parser's wording to one of them and to `TestRefusedAndAbsent`.
-- A claim on the card comes from a run. Where a run cannot tell, such as a placeholder the tool rejects, the card says nothing.
+- A claim on the card comes from a run. A placeholder the tool rejects says nothing about the change, so it stays off the card. When help cannot be read or does not finish, call `Report.unsure`, so that the card and the headline say the comparison is partial.
 
 `internal/cmd/testdata` holds a small stand-in CLI in two versions. `TestCompare` builds and runs both. Outcomes that depend on timing are tested in `internal/compare`, with canned results in place of a CLI.
