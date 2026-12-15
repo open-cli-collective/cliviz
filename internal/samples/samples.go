@@ -18,6 +18,7 @@ func (s Sample) Key() string { return strings.Join(s.Args, "\x00") }
 
 var (
 	inline     = regexp.MustCompile("`([^`\n]+)`")
+	operator   = regexp.MustCompile(`\||;|&&`)
 	fence      = regexp.MustCompile("^\\s*(```+|~~~+)")
 	assignment = regexp.MustCompile(`^[A-Za-z_]\w*=`)
 	optional   = regexp.MustCompile(`^\[.*\]$`)
@@ -175,11 +176,11 @@ func split(line string) [][]string {
 				started = false
 			}
 			endCmd()
-			next := strings.IndexAny(line[i:], "|;")
-			if next < 0 {
+			next := operator.FindStringIndex(line[i:])
+			if next == nil {
 				return cmds
 			}
-			i += next
+			i += next[0]
 		default:
 			word.WriteByte(ch)
 			started = true

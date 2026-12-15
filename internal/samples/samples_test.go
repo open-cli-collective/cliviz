@@ -22,6 +22,8 @@ func TestFromLine(t *testing.T) {
 		`echo hi | tool send - && tool list a`:    {"send|-", "list|a"},
 		`tool get <channel id> --out f > out.txt`: {"get|<channel id>|--out|f"},
 		`tool get 2>/dev/null | tool put x`:       {"get", "put|x"},
+		`tool a x > f && tool b y`:                {"a|x", "b|y"},
+		`tool a 2>&1 && tool b`:                   {"a", "b"},
 		`tool list [--all] [name]`:                {"list"},
 		`tool send "$(cat f)"`:                    nil,
 		`tool send "open`:                         nil,

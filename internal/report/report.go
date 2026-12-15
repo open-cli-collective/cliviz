@@ -438,11 +438,16 @@ func blurb(v view, images bool) string {
 		format = "![%s](./card-light.png)\n"
 	}
 	fmt.Fprintf(&b, format, strings.NewReplacer("[", "(", "]", ")", "\n", " ").Replace(v.Headline))
-	for _, n := range v.Notes {
-		b.WriteString("\n" + n + "\n")
-	}
 	const fence = "````"
 	plain := strings.NewReplacer(fence, "", "\n", " ")
+	// Notes can quote what the CLI printed, so they are kept from being Markdown too.
+	if len(v.Notes) > 0 {
+		b.WriteString("\n" + fence + "text\n")
+		for _, n := range v.Notes {
+			b.WriteString(plain.Replace(n) + "\n")
+		}
+		b.WriteString(fence + "\n")
+	}
 	for _, s := range []struct {
 		title  string
 		want   compare.Outcome

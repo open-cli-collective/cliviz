@@ -289,3 +289,37 @@ func TestProbeRefusesAWeakerBubblewrap(t *testing.T) {
 		}
 	}
 }
+
+// Two builds of the same code must look the same, wherever they are kept.
+func TestRunsLookTheSameFromAnywhere(t *testing.T) {
+	b, work := newBox(t)
+	var got []Result
+	for _, side := range []string{"base", "head"} {
+		bin := filepath.Join(work, side, "tool")
+		if err := os.Mkdir(filepath.Dir(bin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\nif [ \"$1\" = setup ]; then echo \"$HOME/state\" > \"$HOME/settings\"; exit; fi\necho \"$0 $HOME $(cat \"$HOME/settings\")\"; echo ok > \"$(cat \"$HOME/settings\")\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ready, err := b.Home("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Run(context.Background(), bin, ready, []string{"setup"}, nil, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		home, err := b.Home(ready)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := b.Run(context.Background(), bin, home, nil, nil, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if got[0] != got[1] || got[0].Exit != 0 || got[0].Stdout != "/cliviz/tool ~ ~/state\n" {
+		t.Errorf("got %+v", got)
+	}
+}

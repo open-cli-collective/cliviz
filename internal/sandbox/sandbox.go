@@ -3,10 +3,12 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -108,7 +110,7 @@ func (b *Box) prove(ctx context.Context, self string) error {
 		return err
 	}
 	defer os.Remove(bin)
-	home, err := os.MkdirTemp(b.work, "home-")
+	home, err := b.newHome()
 	if err != nil {
 		return err
 	}
@@ -188,7 +190,7 @@ func (b *Box) Close() {
 
 // Home makes an empty home directory, or a copy of from when it is set.
 func (b *Box) Home(from string) (string, error) {
-	home, err := os.MkdirTemp(b.work, "home-")
+	home, err := b.newHome()
 	if err != nil || from == "" {
 		return home, err
 	}
@@ -204,7 +206,41 @@ func (b *Box) Home(from string) (string, error) {
 		return "", err
 	}
 	defer root.Close()
-	return home, os.CopyFS(home, root.FS())
+	if err := os.CopyFS(home, root.FS()); err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "linux" {
+		return home, nil // every run sees the same path there
+	}
+	return home, repoint(home, from, home)
+}
+
+// repoint replaces one home's path with another's in the files below dir. The
+// paths are the same length, so a file's layout does not change.
+func repoint(dir, from, to string) error {
+	if len(from) != len(to) {
+		return fmt.Errorf("%s and %s differ in length", from, to)
+	}
+	return filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() > outputCap {
+			return err
+		}
+		text, err := os.ReadFile(path)
+		if err != nil || !bytes.Contains(text, []byte(from)) {
+			return err
+		}
+		return os.WriteFile(path, bytes.ReplaceAll(text, []byte(from), []byte(to)), info.Mode().Perm())
+	})
+}
+
+// newHome makes an empty home. Its name has a fixed length, for repoint.
+func (b *Box) newHome() (string, error) {
+	home := filepath.Join(b.work, fmt.Sprintf("home-%016x", rand.Uint64()))
+	return home, os.Mkdir(home, 0o700)
 }
 
 // Run runs bin with home as its home and working directory. Only env and a
@@ -237,7 +273,7 @@ func (b *Box) Run(ctx context.Context, bin, home string, args, env []string, tim
 				return -1
 			}
 			return r
-		}, strings.ReplaceAll(s, inside, "~"))
+		}, strings.NewReplacer(inside, "~", filepath.Dir(bin), linuxTools).Replace(s))
 	}
 	if cmd.ProcessState == nil {
 		return Result{}, err

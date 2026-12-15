@@ -79,11 +79,24 @@ func TestWalkKeepsACommandWhoseHelpIsMissing(t *testing.T) {
 }
 
 func TestParseReadsOtherCobraLayouts(t *testing.T) {
-	c, children := parse("A tool.\n\nBasic Commands (Beginner):\n  create   Make one\n\nMore:\n  hidden-away   Not in a list we know\n\nFlags:\n      --set key=value pairs   Set it\n  -q                          Say less\n")
+	c, children := parse("A tool.\n\nBasic Commands (Beginner):\n  create   Make one\n  Deploy   Ship it\n\nMore:\n  hidden-away   Not in a list we know\n\nFlags:\n      --set key=value pairs   Set it\n  -q                          Say less\n")
 	if !slices.Equal(children, []string{"create"}) || c.Flags["--set"].Type != "key=value pairs" {
 		t.Errorf("children %q, flags %+v", children, c.Flags)
 	}
-	if len(c.Odd) != 2 || !strings.HasPrefix(c.Odd[0], "hidden-away") || !strings.HasPrefix(c.Odd[1], "-q") {
+	if len(c.Odd) != 3 || !strings.HasPrefix(c.Odd[0], "Deploy") || !strings.HasPrefix(c.Odd[1], "hidden-away") || !strings.HasPrefix(c.Odd[2], "-q") {
 		t.Errorf("odd lines %q", c.Odd)
+	}
+}
+
+func TestWalkFindsCommandsUnderAnyTitle(t *testing.T) {
+	top := "Usage:\n  tool [command]\n\nManage items:\n  items   Work with items\n\nExit codes:\n  0   Fine\n"
+	got, err := Walk(func(path []string) (string, error) {
+		if strings.Join(path, " ") == "items" {
+			return items, nil
+		}
+		return top, nil
+	})
+	if err != nil || len(got) != 2 || got["items"].Flags["--limit"].Type != "int" || !slices.Equal(got[""].Odd, []string{"0   Fine"}) {
+		t.Errorf("%v, %+v", err, got)
 	}
 }

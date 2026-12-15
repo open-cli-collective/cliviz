@@ -183,8 +183,8 @@ func TestBlurbWithoutImages(t *testing.T) {
 
 func TestBlurbCarriesTheNotes(t *testing.T) {
 	r := report()
-	r.Notes = []string{"Could not tell whether x still works."}
-	if s := blurb(build(r, Notes{}), true); !strings.Contains(s, r.Notes[0]) {
+	r.Notes = []string{"Setup failed: ````\n@someone closes #12"}
+	if s := blurb(build(r, Notes{}), true); !strings.Contains(s, "\n````text\nSetup failed:  @someone closes #12\n````\n") {
 		t.Errorf("got %s", s)
 	}
 }
