@@ -74,7 +74,7 @@ It reads the help layout that [Cobra](https://github.com/spf13/cobra) prints. Wh
 
 The built tool runs with no network, no stored credentials, none of your environment variables, no terminal, and an empty home directory. Before running anything, cliviz checks from inside that the network, your home directory, your environment, your terminal and your other processes are out of reach, and stops if they are not.
 
-- **macOS** uses `sandbox-exec` with everything denied except what a command-line tool needs. The tool can read system files and Homebrew libraries. A program the tool starts and detaches can keep running, still isolated. cliviz stops the ones started from the tool's own file when it ends.
+- **macOS** uses `sandbox-exec` with everything denied except what a command-line tool needs. The tool can read system files and Homebrew libraries. It cannot read or list your files, but it can see whether a path it names exists, with its size and dates. A program the tool starts and detaches can keep running, still isolated. cliviz stops the ones started from the tool's own file when it ends.
 - **Linux** uses [bubblewrap](https://github.com/containers/bubblewrap), which you install as the `bubblewrap` package. The tool sees only system programs and libraries. Bubblewrap needs unprivileged user namespaces, which recent Ubuntu releases restrict. On a disposable CI runner, `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them. That setting loosens the whole system, so on a workstation give bubblewrap its own AppArmor profile instead.
 - **Windows** is not supported.
 
