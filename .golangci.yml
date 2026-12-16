@@ -1,0 +1,36 @@
+version: "2"
+
+linters:
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - misspell
+    - forbidigo
+  settings:
+    forbidigo:
+      forbid:
+        - pattern: ^exec\.Command(Context)?$
+          msg: a compared commit's code may run only in sandbox.Box.Run
+  exclusions:
+    rules:
+      - path: (internal/(sandbox|repo)/|_test\.go$)
+        linters:
+          - forbidigo
+      - linters:
+          - errcheck
+        source: "defer (.*\\.Close|os\\.Remove(All)?)\\("
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/open-cli-collective/cliviz
+
+run:
+  timeout: 5m
