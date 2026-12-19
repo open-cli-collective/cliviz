@@ -29,12 +29,12 @@ jobs:
           go-version-file: go.mod
 
   build:
-    needs: [build-platform, test-platform]
+    needs: [build-platform, test-platform, test-platform-macos]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       # A job that never got a runner is neither a failure nor cancelled here.
-      - if: ${{ needs.build-platform.result != 'success' || needs.test-platform.result != 'success' }}
+      - if: ${{ needs.build-platform.result != 'success' || needs.test-platform.result != 'success' || needs.test-platform-macos.result != 'success' }}
         run: echo "::error::build-platform and test-platform did not all pass (${{ needs.build-platform.result }} ${{ needs.test-platform.result }})" && exit 1
 
   # Isolation is different code on each system, so it is tested on each.
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     env:
       CLIVIZ_REQUIRE_TOOLS: "1"
@@ -67,13 +67,18 @@ jobs:
         with:
           go-version-file: go.mod
 
+  test-platform-macos:
+    uses: open-cli-collective/mac-relay/.github/workflows/build.yml@a7b2aa268a019092782bf5559c5aa0e85e011e23
+    with:
+      task: test-platform
+
   test:
-    needs: [test-platform]
+    needs: [test-platform, test-platform-macos]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       # A job that never got a runner is neither a failure nor cancelled here.
-      - if: ${{ needs.test-platform.result != 'success' }}
+      - if: ${{ needs.test-platform.result != 'success' || needs.test-platform-macos.result != 'success' }}
         run: echo "::error::test-platform did not all pass (${{ needs.test-platform.result }})" && exit 1
 
   # Some files build only on one system, so lint as each of them.
